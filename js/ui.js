@@ -2188,6 +2188,12 @@
 
   /* ===================== assessment engine ===================== */
   function shuffleOpts(q) {
+    // order: "seq" (added on the admin page) lists the items in the right order — the test mixes them up
+    if (q.order === "seq" && Array.isArray(q.items)) {
+      let mixed = q.items.slice(), tries = 0;
+      while (tries++ < 20 && mixed.join("\u0001") === q.items.join("\u0001")) mixed = shuffle(q.items.slice());
+      return Object.assign({}, q, { items: mixed, seqRight: q.items.slice() });
+    }
     if (!Array.isArray(q.options) || q.fixedOrder) return Object.assign({}, q);   // fixedOrder: e.g. always Odd, then Even
     const order = shuffle(q.options.map((_, i) => i));
     return Object.assign({}, q, { options: order.map(i => q.options[i]), answer: order.indexOf(q.answer) });
@@ -2418,11 +2424,13 @@
     } else if (kind === "order") {
       // Put numbers in order: tap the tiles into the answer row. No "smallest / largest"
       // hint — knowing what ascending and descending mean is part of the question.
+      // order: "seq" — numbers, words or steps added on the admin page, with the question's own words.
+      const seq = q.order === "seq";
       body = `${passage}${visual}
-        <div class="qtext">Put these numbers in <b>${q.order === "desc" ? "descending" : "ascending"} order</b>.</div>
-        <div class="ord-slots" style="--n:${q.items.length}">${q.items.map((_, i) => `<button class="ord-slot" data-s="${i}" type="button" id="ordSlot${i}"></button>`).join("")}</div>
+        <div class="qtext">${seq ? fmt(qText) : `Put these numbers in <b>${q.order === "desc" ? "descending" : "ascending"} order</b>.`}</div>
+        <div class="ord-slots${seq ? " ord-seq" : ""}" style="--n:${q.items.length}">${q.items.map((_, i) => `<button class="ord-slot" data-s="${i}" type="button" id="ordSlot${i}"></button>`).join("")}</div>
         <div class="ord-tray">${q.items.map((v, i) => `<button class="ord-chip" data-c="${i}" type="button">${esc(v)}</button>`).join("")}</div>
-        <p class="spell-instr">${esc(q.instr || "Tap the numbers in order. Tap one in the row to send it back.")}</p>
+        <p class="spell-instr">${esc(q.instr || (seq ? "Tap them in order. Tap one in the row to send it back." : "Tap the numbers in order. Tap one in the row to send it back."))}</p>
         ${actions}`;
     } else if (kind === "shade") {
       // Represent a fraction: tap parts of the shape to colour them in (tap again to clear one).
@@ -2708,10 +2716,11 @@
 
     // Put in order: each tap fills the next place in the row; tapping a placed number sends it back.
     if (kind === "order") {
-      const asc = q.order !== "desc";
+      const asc = q.order !== "desc", seq = q.order === "seq";
       const val = (s) => Number(String(s).replace(/,/g, ""));
-      const right = q.items.slice().sort((a, b) => asc ? val(a) - val(b) : val(b) - val(a));
-      const sign = asc ? " < " : " > ";
+      const same = (a, b) => seq ? String(a).trim().toLowerCase() === String(b).trim().toLowerCase() : val(a) === val(b);
+      const right = seq ? (q.seqRight || q.items).slice() : q.items.slice().sort((a, b) => asc ? val(a) - val(b) : val(b) - val(a));
+      const sign = seq ? " → " : asc ? " < " : " > ";
       const slots = $$(".ord-slot"), chips = $$(".ord-chip"), clearBtn = $("#clearBtn"), submitBtn = $("#submitBtn");
       let placed = [];                          // tile numbers, in the order tapped
       const paint = () => {
@@ -2730,7 +2739,7 @@
       const submit = () => {
         if (busy || placed.length < q.items.length) return;
         const got = placed.map(i => q.items[i]);
-        const okEach = got.map((v, i) => val(v) === val(right[i]));
+        const okEach = got.map((v, i) => same(v, right[i]));
         slots.forEach((s, i) => { s.disabled = true; s.classList.remove("next"); s.classList.add(okEach[i] ? "ok" : "bad"); });
         chips.forEach(b => { b.disabled = true; });
         clearBtn.disabled = true; submitBtn.disabled = true;
@@ -3837,10 +3846,15 @@
        with a practice run that saves nothing.
      • Open any level (built-in ones too) to remove questions, or put them back.
      Everything is kept per account in the cloud (js/content.js), so it reaches every device at once. */
-  const STYLE_NAMES = { objective: "Objective — multiple choice", subjective: "Subjective — typed answers", mixed: "Mixed — multiple choice and typed answers" };
+  // Objective: the child chooses or taps the answer. Subjective: the child types it.
+  const STYLE_NAMES = { objective: "Objective — choose or tap the answer", subjective: "Subjective — type the answer", mixed: "Mixed — some of each" };
   const KIND_LABEL = { mcq: "🔘 Multiple choice", typed: "⌨️ Typed answer", multi: "⌨️ Two answer boxes", spell: "🔊 Listen & spell",
                        order: "↕️ Put in order", shade: "🎨 Colour in", tap: "👆 Tap the picture" };
-  const TEMPLATE_URL = "templates/questions-template.docx";
+  const OBJECTIVE_KINDS = { mcq: 1, order: 1, shade: 1, tap: 1 };
+  // The Word templates, one per type of question (js/templates.js)
+  const TPL = window.QA_TEMPLATES || { list: [], all: null, folder: "templates/" };
+  const tplHref = (t) => TPL.folder + t.file;
+  const tplName = (t) => "Quest Academy - " + t.title + ".docx";
   let qAdd = null;               // the level being added: { form, parsed, pics, filter }
   const qOpenModules = {};       // modules left open on a subject's question list
   const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -3856,10 +3870,10 @@
     return q.spelling ? "spell" : Array.isArray(q.fields) ? "multi" : q.order ? "order" : q.shade ? "shade" : q.tap ? "tap"
       : q.typed ? "typed" : Array.isArray(q.options) ? "mcq" : "typed";
   }
-  // objective = all multiple choice, subjective = none, mixed = some of each
+  // objective = every answer chosen or tapped, subjective = every answer typed, mixed = some of each
   function styleOf(qs) {
-    const mcq = qs.filter(q => kindOf(q) === "mcq").length;
-    return mcq === qs.length ? "objective" : mcq === 0 ? "subjective" : "mixed";
+    const obj = qs.filter(q => OBJECTIVE_KINDS[kindOf(q)]).length;
+    return obj === qs.length ? "objective" : obj === 0 ? "subjective" : "mixed";
   }
   // "Level 3" — one more than the topic's highest level so far (removed ones count, so numbers aren't reused)
   function nextLevelNo(tree, subjectId, moduleId, topicId) {
@@ -3876,16 +3890,23 @@
     if (q.pic || q.picData || q.picRef) tags.push("🖼️ Picture");
     if (q.say) tags.push("🔊 Reads aloud: " + q.say);
     if (q.clock) tags.push("🕐 Clock " + q.clock);
+    if (q.bar || q.circle) tags.push("🍕 Fraction picture");
     const stored = typeof q.pic === "string" && q.pic.indexOf("pic:") === 0;
     const src = q.picData || (q.pic && !stored ? q.pic : "");
-    const pic = stored ? `<img class="qa-pic" data-pic="${esc(q.pic.slice(4))}" alt=""/>` : src ? `<img class="qa-pic" src="${esc(src)}" alt="" loading="lazy"/>` : "";
+    // pictures the app draws (clock, fraction, the shape to colour) are drawn here too
+    const want = kind === "shade" && q.word ? Number(String(q.word).split("/")[0]) : 0;
+    const drawn = q.clock ? ART.clock(q.clock) : q.bar ? ART.fraction("bar", q.bar) : q.circle ? ART.fraction("circle", q.circle)
+      : kind === "shade" && q.shade ? ART.shadeShape(q, Array.from({ length: want }, (_, i) => i)) : "";
+    const pic = stored ? `<img class="qa-pic" data-pic="${esc(q.pic.slice(4))}" alt=""/>` : src ? `<img class="qa-pic" src="${esc(src)}" alt="" loading="lazy"/>`
+      : drawn ? `<div class="qa-drawn">${drawn}</div>` : "";
     let ans;
     if (kind === "mcq") ans = `<ol class="qa-opts">${q.options.map((o, i) => `<li${i === q.answer ? ' class="right"' : ""}><b>${"ABCDEFGH"[i]}.</b> ${esc(o)}${i === q.answer ? " ✓" : ""}</li>`).join("")}</ol>`;
     else if (kind === "multi") ans = `<div class="qa-ans">${q.fields.map(f => `${esc(f.label)}: <b>${esc(f.word)}</b>`).join(" · ")}</div>`;
     else if (kind === "spell") ans = `<div class="qa-ans">Hears and spells: <b>${esc(q.word)}</b></div>`;
+    else if (kind === "order" && q.order === "seq") ans = `<div class="qa-ans">Right order: <b>${(q.items || []).map(esc).join(" → ")}</b> <span class="muted">(mixed up in the test)</span></div>`;
     else if (kind === "order") ans = `<div class="qa-ans">${q.order === "desc" ? "Descending" : "Ascending"} order of <b>${esc((q.items || []).join(", "))}</b></div>`;
     else if (kind === "tap") ans = `<div class="qa-ans">Tap: <b>${esc(q.part || q.word || "")}</b>${q.write ? ` · writes <b>${esc(q.word)}</b>` : ""}</div>`;
-    else if (kind === "shade") ans = `<div class="qa-ans">Colours in: <b>${esc(q.word || "")}</b></div>`;
+    else if (kind === "shade") ans = q.word ? `<div class="qa-ans">Colours <b>${want}</b> of the ${q.shade === "grid" ? q.rows * q.cols : q.parts} parts (${esc(q.word)})</div>` : "";
     else if (q.word != null) ans = `<div class="qa-ans">Answer: <b>${esc((q.unitBefore || "") + q.word + (q.unit ? " " + q.unit : ""))}</b>${q.alt && q.alt.length ? ` <span class="muted">(also right: ${esc(q.alt.join(", "))})</span>` : ""}</div>`;
     else ans = "";
     const text = q.q && kind !== "spell" ? `<div class="qa-text">${fmt(q.q)}</div>` : "";
@@ -3910,12 +3931,20 @@
       ${blocked ? `<div class="qa-notes" style="margin-top:14px">⚠️ Firebase isn't letting this account keep added questions yet. Its database rules need a one-time update — README.md → “Questions tab: one-time Firebase step”.</div>` : ""}
       <h3 class="section-h">➕ Add questions</h3>
       <div class="card wide admin-card">
-        <p class="muted small" style="line-height:1.6;margin-bottom:12px">Write the questions in the Word template and upload it here. The app reads the questions and answers, shows you every one to check, and adds the level — in a new module, topic or sub-topic too, if you like. It's on every device straight away.</p>
+        <p class="muted small" style="line-height:1.6;margin-bottom:12px">Write the questions in a Word template (below) and upload it here. The app reads the questions and answers, shows you every one to check, and adds the level — in a new module, topic or sub-topic too, if you like. It's on every device straight away.</p>
         <div class="row" style="justify-content:flex-start">
           <button class="btn primary" id="qAddBtn" type="button">➕ Add a level from Word</button>
-          <a class="btn ghost" href="${TEMPLATE_URL}" download="Quest Academy question template.docx">⬇️ Word template</a>
         </div>
       </div>
+      <h3 class="section-h">📄 Word templates</h3>
+      <p class="muted small" style="margin:-4px 0 10px">One for each type of question. <b>📋 ChatGPT</b> gives the instruction to paste into ChatGPT, so it writes the questions in the template's format.</p>
+      <div class="qa-tpls">${TPL.list.concat(TPL.all ? [TPL.all] : []).map(t => `<div class="qa-tpl">
+          <div class="qa-tpl-main"><b>${esc(t.title)}</b> <span class="qa-tag">${esc(t.style)}</span><small>${esc(t.blurb)}</small></div>
+          <div class="qa-tpl-acts">
+            <a class="btn ghost sm" href="${esc(tplHref(t))}" download="${esc(tplName(t))}">⬇️ Word</a>
+            ${t.prompt ? `<button class="btn ghost sm" data-qprompt="${esc(t.id)}" type="button">📋 ChatGPT</button>` : ""}
+          </div>
+        </div>`).join("")}</div>
       <h3 class="section-h">🗑️ Remove questions</h3>
       <p class="muted small" style="margin:-4px 0 10px">Open a subject, then a level, to see all its questions. Anything removed can be put back.</p>
       <div class="qa-subjects">${DATA.SUBJECTS.map(s => `<button class="qa-row" data-qsubj="${esc(s.id)}" type="button">
@@ -3927,8 +3956,43 @@
     const add = $("#qAddBtn");
     if (add) add.onclick = () => { qAdd = { form: { subjectId: DATA.SUBJECTS[0].id } }; renderQAdd(); };
     $$("[data-qsubj]").forEach(b => { b.onclick = () => renderQSubject(b.dataset.qsubj); });
+    $$("[data-qprompt]").forEach(b => { b.onclick = () => renderQPrompt(b.dataset.qprompt); });
   }
   const backToQuestions = () => { adminTab = "questions"; renderAdminPage(); };
+
+  // A template's instruction for ChatGPT, to copy — then paste ChatGPT's reply into the Word template.
+  function renderQPrompt(id) {
+    if (!adminUnlocked) return renderAdmin();
+    current = null;
+    const t = TPL.list.filter(x => x.id === id)[0];
+    if (!t) return backToQuestions();
+    show(`
+      <div class="topbar"><span class="back" id="bk">← Questions</span><h2>📋 ${esc(t.title)}</h2></div>
+      <div class="page narrow">
+        <div class="summary-box"><b>How to use it</b><br/>
+          1. Copy the instruction below into ChatGPT. Change the words in [brackets] first: how many questions, the topic, the child's age, the language.<br/>
+          2. Open the <a href="${esc(tplHref(t))}" download="${esc(tplName(t))}">${esc(t.title)} Word template</a>, delete the examples under <b>QUESTIONS START HERE</b>, and paste ChatGPT's reply there.${t.note ? "<br/>3. " + esc(t.note) : ""}<br/>
+          ${t.note ? "4" : "3"}. Save it, then <b>➕ Add a level from Word</b>. You'll see every question and answer to check first — ChatGPT does make mistakes.</div>
+        <div class="card wide admin-card">
+          <textarea class="qa-prompt" id="qpText" readonly rows="16">${esc(t.prompt)}</textarea>
+          <div class="row" style="justify-content:flex-end;margin-top:10px">
+            <button class="btn primary" id="qpCopy" type="button">📋 Copy the instruction</button>
+          </div>
+        </div>
+      </div>`);
+    $("#bk").onclick = backToQuestions;
+    const ta = $("#qpText");
+    $("#qpCopy").onclick = () => {
+      const done = () => toast("Copied — paste it into ChatGPT.", "good");
+      const fallback = () => {
+        ta.focus(); ta.select();
+        try { if (document.execCommand("copy")) return done(); } catch (e) { }
+        toast("Select the text and copy it.", "bad");
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t.prompt).then(done, fallback);
+      else fallback();
+    };
+  }
 
   /* ---------- a subject: its modules, topics and levels ---------- */
   function renderQSubject(subjectId) {
@@ -4117,7 +4181,7 @@
     show(`
       <div class="topbar"><span class="back" id="bk">← Questions</span><h2>➕ Add a level</h2></div>
       <div class="page narrow">
-        <div class="summary-box"><b>Step 1 of 2</b> — where the level goes, and its Word file. Write the questions in the <a href="${TEMPLATE_URL}" download="Quest Academy question template.docx">Word template</a> (worksheets laid out the same way work too).</div>
+        <div class="summary-box"><b>Step 1 of 2</b> — where the level goes, and its Word file: one of the Word templates on the Questions tab (worksheets laid out the same way work too).</div>
         <div class="card wide admin-card qa-form">
           <div class="field"><label for="qfSubj">Subject</label><select id="qfSubj">${DATA.SUBJECTS.map(x => opt(x.id, x.label, x.id === s.id)).join("")}</select></div>
           <div class="field"><label for="qfMod">Module</label><select id="qfMod">${s.modules.map(x => opt(x.id, x.label, x.id === f.moduleId)).join("")}${opt("__new", "➕ New module…", f.moduleId === "__new")}</select></div>
@@ -4232,12 +4296,22 @@
     if (q.kind === "spell") { o.spelling = true; o.word = q.word; }
     else if (q.kind === "mcq") { o.q = q.q; o.options = q.options.slice(); o.answer = q.answer; }
     else if (q.kind === "multi") { o.q = q.q; o.fields = q.fields.map(f => ({ label: f.label, word: f.word })); o.instr = q.instr; }
+    // the right order — the test mixes it up; `word` keeps two different orders apart (sameKey)
+    else if (q.kind === "order") { o.q = q.q; o.order = "seq"; o.items = q.items.slice(); o.word = q.items.join(" / "); }
+    else if (q.kind === "shade") {
+      o.q = q.q; o.shade = q.shade; o.word = q.word;
+      if (q.shade === "grid") { o.rows = q.rows; o.cols = q.cols; } else o.parts = q.parts;
+      o.same = "shade:" + q.shade + ":" + (q.parts || q.rows + "x" + q.cols) + ":" + q.word;   // look-alikes never share a test
+    }
     else {
       o.typed = true; o.q = q.q; o.word = q.word;
       if (q.alt && q.alt.length) o.alt = q.alt.slice();
       if (q.unit) o.unit = q.unit;
       if (q.unitBefore) o.unitBefore = q.unitBefore;
     }
+    if (q.clock) o.clock = q.clock;
+    if (q.bar) o.bar = q.bar;
+    if (q.circle) o.circle = q.circle;
     if (q.say) o.say = q.say;
     if (q.picRef) o.pic = preview ? q.picData : "pic:" + picIds[q.picRef];
     if (q.explain) o.explain = q.explain;

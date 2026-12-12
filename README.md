@@ -309,8 +309,12 @@ after you do something on a tab it stays on that tab.
 "push code": what's added here reaches every device signed in to the account
 straight away.
 
-- **➕ Add a level from Word** — write the questions in the Word template
-  (**⬇️ Word template** on the tab; `templates/questions-template.docx`), then:
+- **📄 Word templates** — one for each type of question, each with **⬇️ Word**
+  and **📋 ChatGPT** (an instruction to paste into ChatGPT, so it writes the
+  questions in that template's format): Multiple choice, Typed answers,
+  Picture questions, Listening, Put in order, Colour in — and All types in one
+  file. They're made from `js/templates.js` by `templates/make-template.js`.
+- **➕ Add a level from Word** — write the questions in a Word template, then:
   1. choose the subject and module, and the topic — or **New module**, **New
      topic**, or **New sub-topic** (inside an existing group of sub-topics, like
      Kosa kata, or a new group);
@@ -319,8 +323,8 @@ straight away.
   The next page shows every question with its answer, picture and sound.
   Questions with a problem (no answer, an answer letter with no choice…) are
   left out and say why; untick **Add** on any other to leave it out. Set the
-  **questions in each test** and the **type of assessment** (Objective =
-  multiple choice, Subjective = typed answers, Mixed), try it with **▶ Try it**
+  **questions in each test** and the **type of assessment** (Objective = the
+  child chooses or taps the answer, Subjective = types it, Mixed), try it with **▶ Try it**
   (nothing is saved, no points), then **✓ Add the level**. It shows as 🆕 New
   in the subject's To do list.
 - **The template** — number every question (`1.`); choices `A.` to `H.`;
@@ -328,10 +332,17 @@ straight away.
   choices = a typed answer (`Also accept: …` for other right answers; a unit
   like "87 books" shows beside the box). Labelled blanks on one line make two
   or more answer boxes. A picture pasted under the question makes a picture
-  question. `Spell: word` = listen and spell; `Say: word` = a 🔊 button that
-  reads it aloud. Optional: `Explain: …`, and `Section A · name` lines to
-  group questions (weak areas in the reports). The template has an example of
-  each, and the worksheets in Materials are read the same way.
+  question (`PICTURE: what it shows` above it says which picture goes there).
+  `Spell: word` = listen and spell; `Say: word` = a 🔊 button that
+  reads it aloud. `Clock: 3:45` and `Fraction picture: circle 3/8` make the
+  app draw a clock or a shaded shape. `Correct order: a / b / c` (in the right
+  order — the test mixes them up) = put in order, for numbers, words, days or
+  steps. `Colour: bar, 8 parts` (or `circle, 6 parts`, `grid, 3 x 4`) with
+  `Answer: 3` = tap parts to colour them in. Optional: `Explain: …`, and
+  `Section A · name` lines to group questions (weak areas in the reports).
+  `Correct answer: C`, `**bold**` and `- A)` (the way ChatGPT often writes)
+  are read too. The templates have an example of each, and the worksheets in
+  Materials are read the same way.
 - **🗑️ Remove questions** — open a subject, then any level (built-in ones too)
   to see all its questions; **Remove** takes one out of the tests, **Put back**
   returns it. Levels added here also have their settings (title, questions per
@@ -551,7 +562,8 @@ The `.claude/launch.json` one folder up starts a small local server on port
 | `js/firebase.js` | Email login + cloud sync |
 | `js/content.js` | Levels, questions and pictures added on the admin page (cloud + this device) |
 | `js/docx-import.js` | Reads a Word file in the question template. Loaded only when adding a level |
-| `templates/questions-template.docx` | The Word template (made by `templates/make-template.js`) |
+| `js/templates.js` | The Word templates' text and ChatGPT instructions, shown on the Questions tab |
+| `templates/*.docx` | The Word templates, one per type of question (made by `templates/make-template.js` from `js/templates.js`) |
 | `js/report.js` | Mastery, level progress reports, topic reports, module reports, Parent Report, the results sent for AI reports |
 | `api/ai-report.js` | Server function that asks Claude for an AI report |
 | `js/report-pdf.js`, `js/vendor/` | Makes the AI report's PDF, with jsPDF. Loaded only when a parent downloads one |

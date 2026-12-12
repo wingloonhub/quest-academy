@@ -1199,3 +1199,17 @@ button.report-card{background:rgba(0,0,0,.18);border-style:dashed}
 .qa-done{text-align:center}
 .preview-note{font-size:12.5px;font-weight:800;color:#231704;background:var(--gold);border-radius:8px;padding:5px 10px;margin-bottom:10px;text-align:center}
 .say-row{display:flex;justify-content:center;margin:4px 0 14px}
+/* put in order — words and steps (added on the admin page) can be longer than numbers */
+.ord-slots.ord-seq{grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}
+.ord-seq .ord-slot{font-size:17px;overflow-wrap:anywhere}
+@media (max-width:480px){.ord-slots.ord-seq{grid-template-columns:repeat(3,1fr)}.ord-seq .ord-slot{font-size:15px}}
+/* Questions tab: templates, the ChatGPT instruction, pictures the app draws */
+.qa-tpls{display:flex;flex-direction:column;gap:8px}
+.qa-tpl{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel-solid);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
+.qa-tpl-main{flex:1 1 220px;min-width:0}
+.qa-tpl-main b{font-size:15px;color:var(--ink-strong)}
+.qa-tpl-main small{display:block;font-size:12.5px;color:var(--muted);margin-top:2px}
+.qa-tpl-acts{display:flex;gap:6px;flex-shrink:0}
+.qa-prompt{width:100%;min-height:300px;padding:12px;border-radius:11px;background:rgba(0,0,0,.32);border:1px solid var(--border);color:var(--ink);font:13.5px/1.5 Consolas,Menlo,monospace;resize:vertical}
+.qa-drawn{background:#fff;border-radius:8px;padding:6px;margin:6px 0;display:inline-block}
+.qa-drawn svg{display:block;height:110px;width:auto;max-width:100%}

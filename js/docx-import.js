@@ -1,7 +1,7 @@
 /* docx-import.js — reads a Word file (.docx) written in the Quest Academy question template
    (Admin → 📚 Questions → Add from Word) and turns it into questions. Loaded only when needed.
 
-   THE TEMPLATE (templates/questions-template.docx has the same rules and examples):
+   THE TEMPLATES (templates/*.docx, made from js/templates.js, have the same rules and examples):
      1. Number every question:            1.  395 − 188 = ?
      2. Multiple choice — letters A to H, on one line or one per line:
                                           A. 7     B. 217     C. 207     D. 205
@@ -14,6 +14,11 @@
                 "Say: Jumaat"   → a 🔊 button reads it aloud; then choices or a typed answer as usual.
      7. Optional: "Explain: …" (shown after a wrong answer), "Section A · Borrowing once" or
         "Group: Borrowing once" (weak areas in the reports).
+     8. Drawn by the app:  "Clock: 3:45"  ·  "Fraction picture: circle 3/8" (or bar).
+     9. Put in order:  "Correct order: She / goes / to / school" — the right order; the test mixes it up.
+    10. Colour in:     "Colour: bar, 8 parts" (circle, 6 parts · grid, 3 x 4) with "Answer: 3" (or 3/8).
+    11. "PICTURE: a cat on a mat" says which picture to paste under it (left out until there is one).
+        ChatGPT's way of writing is read too: "Correct answer: C", **bold**, "- A) choice".
    Anything before a line saying "QUESTIONS START HERE" is ignored (the template's own notes).
    Word's automatic numbering (1. 2. 3. / A. B. C. lists) is read too.
 
@@ -210,6 +215,8 @@
 
   /* ---------- lines → questions ---------- */
   const tidy = (s) => String(s == null ? "" : s).replace(/[   ]/g, " ").replace(/\t/g, "    ").replace(/\s+$/, "").replace(/^\s+/, "");
+  // Text pasted from ChatGPT and the like: **bold** marks, "### " headings and "- " bullets are dropped.
+  const plain = (s) => tidy(s.replace(/\*\*/g, "").replace(/^#{1,6}\s+/, "").replace(/^[-•*–]\s+(?=\S)/, ""));
   const blanks = (s) => s.replace(/_{3,}/g, "___").replace(/…{1,}|\.{4,}/g, (m) => m);   // any long line of ____ is one blank
   const norm = (s) => String(s == null ? "" : s).toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, " ").trim();
   const LETTERS = "ABCDEFGH";
@@ -233,7 +240,7 @@
 
   const KEY_RE = /^\s*(answer\s*key|answers?\s*key|answers|jawapan|skema jawapan|kunci jawapan)\b[\s:.\-–—]*/i;
   const Q_RE = /^(?:q(?:uestion)?\s*|soalan\s*)?(\d{1,3})\s*[.):]\s*(.*)$/i;
-  const FIELD_RE = /^(answer|ans|jawapan|also accept|accept|alt|explain|explanation|penerangan|unit before|unit|spell|eja|say|listen|dengar|group|kumpulan|working|name|student|nama|date|tarikh|kelas|class)\s*[:：]\s*(.*)$/i;
+  const FIELD_RE = /^(correct answer|correct order|order|colour|color|shade|clock|fraction picture|answer|ans|jawapan|also accept|accept|alt|explain|explanation|penerangan|unit before|unit|spell|eja|say|listen|dengar|picture|gambar|group|kumpulan|working|name|student|nama|date|tarikh|kelas|class)\s*[:：]\s*(.*)$/i;
   const WORKSHEET_WORDS = /^(working|answer|ans|jawapan|kerja|name|nama|student|date|tarikh|class|kelas)$/i;
   const SECTION_RE = /^(?:section|bahagian)\s+[A-Z0-9]{1,3}\b\s*[·:|.\-–—]*\s*(.*)$/i;
 
@@ -242,7 +249,7 @@
     const qOrder = {}, keyVals = {};       // question number → how many seen (numbers can repeat per section)
     const push = () => { if (cur) questions.push(cur); cur = null; };
     for (let i = 0; i < lines.length; i++) {
-      const raw = lines[i], text = tidy(raw.text);
+      const raw = lines[i], text = plain(tidy(raw.text));
       if (/questions\s+start\s+here/i.test(text)) {
         questions = []; skipped = []; group = ""; cur = null; mode = "q"; keyText = []; started = false;
         Object.keys(qOrder).forEach(k => delete qOrder[k]); Object.keys(keyVals).forEach(k => delete keyVals[k]);
@@ -398,7 +405,13 @@
   function addField(cur, key, value) {
     const k = key.toLowerCase(), v = tidy(value);
     if (/^[_\s.…]*$/.test(v)) return;           // a space to write in, not an answer
-    if (k === "answer" || k === "ans" || k === "jawapan") cur.fields.answer = v;
+    if (k === "answer" || k === "correct answer" || k === "ans" || k === "jawapan") cur.fields.answer = v;
+    // "PICTURE: a cat on a mat" — which picture goes here (written by ChatGPT); the picture itself is pasted in Word
+    else if (k === "picture" || k === "gambar") cur.fields.picture = v;
+    else if (k === "correct order" || k === "order") cur.fields.order = v;             // "4,075 / 4,507 / 4,705" — the right order
+    else if (k === "colour" || k === "color" || k === "shade") cur.fields.colour = v;   // "bar, 8 parts" / "grid, 3 x 4"
+    else if (k === "clock") cur.fields.clock = v;                                        // "3:45" — the app draws the clock
+    else if (k === "fraction picture") cur.fields.fracPic = v;                           // "circle 3/8" — the app draws it
     else if (k === "also accept" || k === "accept" || k === "alt") cur.fields.alt = (cur.fields.alt || []).concat(v.split(/\s+\/\s+|\s*;\s*|\s+or\s+/i).map(tidy).filter(Boolean));
     else if (k === "explain" || k === "explanation" || k === "penerangan") cur.fields.explain = v;
     else if (k === "unit") cur.fields.unit = v;
@@ -448,8 +461,61 @@
       if (c.group) { if (groups.indexOf(c.group) < 0) groups.push(c.group); q.cat = "G" + (groups.indexOf(c.group) + 1); q.groupLabel = c.group; }
       if (c.pics.length) { q.picRef = c.pics[0]; if (c.pics.length > 1) checks.push("It has " + c.pics.length + " pictures — only the first is used."); }
       if (f.explain) q.explain = f.explain;
+      if (f.picture && !c.pics.length) problems.push(`No picture yet — paste the picture (${f.picture}) under the question in Word.`);
 
-      if (f.spell) {
+      // Pictures the app draws itself, with any kind of question.
+      if (f.clock) {
+        const m = /^(\d{1,2})\s*[:.]\s*(\d{2})$/.exec(f.clock);
+        if (m && +m[1] >= 1 && +m[1] <= 12 && +m[2] < 60) q.clock = Number(m[1]) + ":" + m[2];
+        else problems.push(`"Clock: ${f.clock}" — write the time like 3:45 (hours 1 to 12).`);
+      }
+      if (f.fracPic) {
+        const m = /^(bar|strip|circle|pie)\b[\s,:]*(\d{1,2})\s*\/\s*(\d{1,2})$/i.exec(f.fracPic);
+        if (m && +m[3] >= 2 && +m[3] <= 12 && +m[2] <= +m[3]) q[/circle|pie/i.test(m[1]) ? "circle" : "bar"] = Number(m[2]) + "/" + Number(m[3]);
+        else problems.push(`"Fraction picture: ${f.fracPic}" — write it like circle 3/8 or bar 3/8 (2 to 12 parts).`);
+      }
+
+      if (f.order && !f.spell) {
+        // Put in order: the items in the right order; the app mixes them up.
+        q.kind = "order"; q.order = "seq"; q.q = text || "Put these in order.";
+        let items = f.order.split(/\s*\|\s*|\s+\/\s+/).map(tidy).filter(Boolean);
+        if (items.length < 2) items = f.order.split(/\s*[\/;]\s*/).map(tidy).filter(Boolean);
+        q.items = items;
+        if (f.say) q.say = f.say;
+        if (c.options.length) problems.push("A put-in-order question can't also have choices A, B, C… — remove them.");
+        if (items.length < 2) problems.push("\"Correct order:\" needs at least 2 items, with \" / \" between them.");
+        else if (items.length > 8) problems.push("Up to 8 items can be put in order — this has " + items.length + ".");
+        else if (new Set(items.map(norm)).size === 1) problems.push("All the items are the same.");
+        if (f.answer) checks.push("\"Answer:\" isn't needed — the \"Correct order:\" line is the answer.");
+      } else if (f.colour && !f.spell) {
+        // Colour in: a bar or circle of N parts, or a grid R x C; the answer is how many parts.
+        q.kind = "shade"; q.q = text;
+        const m = /^(bar|strip|circle|pie|grid)\b[\s,:]*(?:(\d{1,2})\s*[x×*]\s*(\d{1,2})|(\d{1,2}))?\s*(?:parts?|bahagian)?\.?$/i.exec(f.colour);
+        const shape = m ? (/circle|pie/i.test(m[1]) ? "circle" : /grid/i.test(m[1]) ? "grid" : "bar") : null;
+        let total = 0;
+        if (!m) problems.push(`"Colour: ${f.colour}" — write the shape like bar, 8 parts or circle, 6 parts or grid, 3 x 4.`);
+        else if (shape === "grid") {
+          const r = Number(m[2] || 0), co = Number(m[3] || 0);
+          if (!(r >= 1 && r <= 6 && co >= 1 && co <= 6 && r * co >= 2)) problems.push(`"Colour: ${f.colour}" — a grid is rows x columns, e.g. grid, 3 x 4 (up to 6 x 6).`);
+          else { q.shade = "grid"; q.rows = r; q.cols = co; total = r * co; }
+        } else {
+          const p = Number(m[4] || m[2] || 0);
+          if (!(p >= 2 && p <= 12)) problems.push(`"Colour: ${f.colour}" — say how many parts, 2 to 12, e.g. ${shape}, 8 parts.`);
+          else { q.shade = shape; q.parts = p; total = p; }
+        }
+        if (c.options.length) problems.push("A colour-in question can't also have choices A, B, C… — remove them.");
+        if (answer == null || answer === "") problems.push("No answer — add \"Answer: 3\" (how many parts to colour).");
+        else if (total) {
+          // "3", "3 parts", "3/8" or "1/2" (of 8 parts = 4)
+          const a = /^(\d{1,3})\s*(?:\/\s*(\d{1,3}))?\s*(?:parts?|bahagian)?$/i.exec(String(answer).trim());
+          let want = null;
+          if (a && !a[2]) want = Number(a[1]);
+          else if (a) { const v = Number(a[1]) * total / Number(a[2]); if (Number(a[2]) > 0 && Number.isInteger(v)) want = v; }
+          if (want == null) problems.push(`The answer (${answer}) should be how many of the ${total} parts to colour, e.g. Answer: 3.`);
+          else if (want < 1 || want > total) problems.push(`The answer (${answer}) is more parts than the shape has (${total}).`);
+          else q.word = want + "/" + total;
+        }
+      } else if (f.spell) {
         q.kind = "spell"; q.spelling = true; q.word = f.spell;
         if (c.options.length) problems.push("A spelling question can't have choices A, B, C… — remove them, or use \"Say:\" instead of \"Spell:\".");
         if (!/^[A-Za-z][A-Za-z' -]*$/.test(f.spell)) problems.push("Spell: words can only have letters, spaces, ' and -.");
@@ -543,7 +609,8 @@
     // Same question twice (same words, same answer): it can only come up once a test anyway.
     const seen = {};
     out.forEach(q => {
-      const k = norm(q.q || "") + "|" + norm(q.word || (q.fields || []).map(x => x.word).join(" / ")) + "|" + (q.options ? norm(q.options[q.answer]) : "") + "|" + (q.picRef || "") + "|" + norm(q.say || "");
+      const k = norm(q.q || "") + "|" + norm(q.word || (q.fields || []).map(x => x.word).join(" / ")) + "|" + (q.options ? norm(q.options[q.answer]) : "") + "|" + (q.picRef || "") + "|" + norm(q.say || "")
+        + "|" + norm((q.items || []).join("/")) + "|" + (q.shade || "") + (q.parts || "") + (q.rows || "") + (q.cols || "") + "|" + (q.clock || "") + (q.bar || "") + (q.circle || "");
       if (seen[k] != null) q.checks.push("Same as question " + seen[k] + " — it won't come up twice in one test.");
       else seen[k] = q.num;
     });
