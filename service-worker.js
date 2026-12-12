@@ -3,7 +3,7 @@
    shows up straight away — no stale versions), with the cache as the offline
    fallback. The versioned Firebase SDK files are cache-first. Firebase login
    and database calls are never cached. */
-const CACHE = "quest-academy-v2";
+const CACHE = "quest-academy-v3";
 const CORE = [
   "./",
   "./index.html",
@@ -15,6 +15,7 @@ const CORE = [
   "./js/questions/maths.js",
   "./js/data.js",
   "./js/store.js",
+  "./js/content.js",
   "./js/sound.js",
   "./js/firebase.js",
   "./js/report.js",

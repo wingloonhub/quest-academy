@@ -7,6 +7,9 @@
    never wipe each other's results, and whichever phone or computer signs in
    gets the same players, history and Parent Report.
 
+   Levels and questions added on the admin page (📚 Questions) live beside it, in
+   users/{uid}/content/… and users/{uid}/pics/… (AUTH.cloud below; content.js uses them).
+
    Sync happens: right after sign-in, after every finished session or player
    change, whenever the app comes back to the foreground, and when the
    internet comes back.
@@ -48,8 +51,10 @@
     AUTH.signOut = function () { AUTH.session = false; AUTH._emitAuth(); return Promise.resolve(); };
     AUTH.startGuest = function () {
       STORE.setUser({ uid: null, email: null });
+      if (window.CONTENT) CONTENT.useAccount(null);
       AUTH.user = null; AUTH.session = true; AUTH._emitAuth();
     };
+    AUTH.cloud = null;      // admin-added questions stay on this device (content.js)
     AUTH.syncNow = function () { return Promise.resolve(false); };
     AUTH.verifyPassword = function () { return Promise.resolve(); };   // no account password on this device
     AUTH.idToken = function () { return Promise.resolve(null); };
@@ -72,6 +77,23 @@
   }
 
   const docRef = (uid) => db.collection("users").doc(uid);
+
+  /* ---------- the account's other documents: users/{uid}/{collection}/{id} ----------
+     Used by content.js for the questions, levels and pictures added on the admin page. */
+  const sub = (col) => {
+    if (!AUTH.user) throw new Error("Please sign in first.");
+    return docRef(AUTH.user.uid).collection(col);
+  };
+  AUTH.cloud = {
+    all(col) { return sub(col).get().then(snap => { const out = {}; snap.forEach(d => { out[d.id] = d.data(); }); return out; }); },
+    get(col, id) { return sub(col).doc(id).get().then(d => (d.exists ? d.data() : null)); },
+    set(col, id, data) { return sub(col).doc(id).set(data); },
+    // read → change → write as one transaction; fn gets the current data (or null) and returns the new data
+    tx(col, id, fn) {
+      const ref = sub(col).doc(id);
+      return db.runTransaction(tx => tx.get(ref).then(snap => { const v = fn(snap.exists ? snap.data() : null); tx.set(ref, v); return v; }));
+    }
+  };
 
   /* ---------- sync: read cloud → merge → write, as one transaction ---------- */
   let inflight = null;
@@ -149,10 +171,11 @@
         displayName: user.displayName || AUTH.pendingName || (user.email ? user.email.split("@")[0] : null)
       };
       STORE.setUser(account);                 // this account's local cache first
+      if (window.CONTENT) CONTENT.useAccount(user.uid);
       AUTH.user = user;
-      // Pull + merge the cloud copy before showing the menu (max 8 s, then
-      // carry on with the local copy — the sync finishes in the background).
-      withTimeout(syncNow(), 8000).then(function () {
+      // Pull + merge the cloud copy (and the admin-added questions) before showing the menu (max 8 s,
+      // then carry on with the local copy — the sync finishes in the background).
+      withTimeout(Promise.all([syncNow(), window.CONTENT ? CONTENT.pull(true) : null]), 8000).then(function () {
         if (AUTH.user !== user) return;
         AUTH.session = true;
         AUTH.ready = true;
@@ -163,6 +186,7 @@
       AUTH.session = false;
       AUTH.ready = true;
       STORE.setUser(null);
+      if (window.CONTENT) CONTENT.useAccount(null);
       setSync("idle");
       AUTH._emitAuth();
     }
@@ -171,7 +195,7 @@
   // Coming back to the app (switching from another app/tab) or getting the
   // internet back → pull whatever the other devices did.
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible" && AUTH.user) syncNow();
+    if (document.visibilityState === "visible" && AUTH.user) { syncNow(); if (window.CONTENT) CONTENT.pull(); }
   });
   window.addEventListener("online", function () { if (AUTH.user) syncNow(); });
   // A failed sync retries every minute until it gets through.

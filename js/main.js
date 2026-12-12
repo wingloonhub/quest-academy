@@ -4,6 +4,7 @@
   STORE.init();                                  // local cache (guest by default)
   AUTH.onAuth(function () { UI.route(); });      // sign-in / sign-out → right screen
   AUTH.onSync(UI.onSync);                        // cloud badge + redraw when another device changed data
+  CONTENT.onChange(UI.refreshIfIdle);            // levels and questions added (or removed) on the admin page
   UI.route();                                    // first paint (splash until login state is known)
 
   // Unlock Web Audio on the very first tap (browser policy).

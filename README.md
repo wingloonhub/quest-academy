@@ -269,7 +269,7 @@ stays on Vercel. Never put it in the code, because the code is public.
 
 **Menu → 🔒 Admin** (bottom of the menu). The first time, it asks for the
 account password, then you choose a **4–8 digit PIN**. After that the PIN
-unlocks it on every device. The page has 3 tabs and always opens on Redemptions;
+unlocks it on every device. The page has 4 tabs and always opens on Redemptions;
 after you do something on a tab it stays on that tab.
 
 **Redemptions**
@@ -305,8 +305,51 @@ after you do something on a tab it stays on that tab.
   admin PIN again before deleting (wrong PINs count towards the 60-second lock),
 - change the PIN or lock the page. Leaving the page locks it again.
 
+**Questions** — add assessments from Word, and remove questions. No code and no
+"push code": what's added here reaches every device signed in to the account
+straight away.
+
+- **➕ Add a level from Word** — write the questions in the Word template
+  (**⬇️ Word template** on the tab; `templates/questions-template.docx`), then:
+  1. choose the subject and module, and the topic — or **New module**, **New
+     topic**, or **New sub-topic** (inside an existing group of sub-topics, like
+     Kosa kata, or a new group);
+  2. give the level a title — it's numbered for you ("Level 3: …");
+  3. choose the Word file → **Read the Word file**.
+  The next page shows every question with its answer, picture and sound.
+  Questions with a problem (no answer, an answer letter with no choice…) are
+  left out and say why; untick **Add** on any other to leave it out. Set the
+  **questions in each test** and the **type of assessment** (Objective =
+  multiple choice, Subjective = typed answers, Mixed), try it with **▶ Try it**
+  (nothing is saved, no points), then **✓ Add the level**. It shows as 🆕 New
+  in the subject's To do list.
+- **The template** — number every question (`1.`); choices `A.` to `H.`;
+  `Answer: C` under the question (or an **Answer Key** at the end). No
+  choices = a typed answer (`Also accept: …` for other right answers; a unit
+  like "87 books" shows beside the box). Labelled blanks on one line make two
+  or more answer boxes. A picture pasted under the question makes a picture
+  question. `Spell: word` = listen and spell; `Say: word` = a 🔊 button that
+  reads it aloud. Optional: `Explain: …`, and `Section A · name` lines to
+  group questions (weak areas in the reports). The template has an example of
+  each, and the worksheets in Materials are read the same way.
+- **🗑️ Remove questions** — open a subject, then any level (built-in ones too)
+  to see all its questions; **Remove** takes one out of the tests, **Put back**
+  returns it. Levels added here also have their settings (title, questions per
+  test, type) and **Remove this level**; added topics and modules can be
+  removed too. Removed levels are listed under the subject and can be put back.
+  Results already done always stay in History and the reports.
+
 Forgot the PIN? Tap **Forgot the PIN?** and confirm the account password to
 choose a new one. Five wrong PINs in a row lock the pad for 60 seconds.
+
+#### Questions tab: one-time Firebase step
+
+Added questions are kept in the account's own Firestore space
+(`users/{id}/content` and `users/{id}/pics`), which the original database
+rules don't allow yet. Once: **Firebase console → Firestore Database → Rules**,
+replace everything with the contents of `firestore.rules` from this folder,
+then **Publish**. Until then, adding a level says "Firebase didn't allow the
+save" and nothing is added.
 
 ---
 
@@ -401,10 +444,19 @@ or **Install app** (Android) so it opens like a normal app.
 - An assessment in progress is saved after every answer ("unfinished", up to 30
   per player), so leaving part-way still leaves a record. When it's finished,
   the finished result replaces it on every device.
+- Levels added on the admin page (📚 Questions) are kept beside it:
+  `users/{id}/content/tree` (the modules, topics, levels and removed questions),
+  `users/{id}/content/L_<level>` (one level's questions) and
+  `users/{id}/pics/<id>` (one picture each). Each device keeps a copy, so the
+  app opens offline.
 
 ---
 
 ## Adding a level (example: Maths → Operations → Addition → Level 1)
+
+Easiest: **Admin → Questions → Add a level from Word** (above) — no code. The
+steps below add a level in code instead (for question types Word can't make,
+like clocks, ordering or colouring in).
 
 Two files, same ids in both: **module → topic → level**.
 
@@ -497,6 +549,9 @@ The `.claude/launch.json` one folder up starts a small local server on port
 | `js/questions/*.js` | Assessment questions, per subject → module → topic → level |
 | `js/store.js` | Players, saved results, points ledger, admin settings, merge logic (device + cloud) |
 | `js/firebase.js` | Email login + cloud sync |
+| `js/content.js` | Levels, questions and pictures added on the admin page (cloud + this device) |
+| `js/docx-import.js` | Reads a Word file in the question template. Loaded only when adding a level |
+| `templates/questions-template.docx` | The Word template (made by `templates/make-template.js`) |
 | `js/report.js` | Mastery, level progress reports, topic reports, module reports, Parent Report, the results sent for AI reports |
 | `api/ai-report.js` | Server function that asks Claude for an AI report |
 | `js/report-pdf.js`, `js/vendor/` | Makes the AI report's PDF, with jsPDF. Loaded only when a parent downloads one |

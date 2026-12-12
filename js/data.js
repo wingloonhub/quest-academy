@@ -29,6 +29,10 @@
      hideCat: true                         → don't show the question-type tag during
                                              the assessment (when it would give a hint)
 
+   Levels can also be added WITHOUT code, on the admin page (📚 Questions → Add a level
+   from Word): content.js keeps them in the cloud and applyCustom() below puts them in
+   beside these, marked custom: true. Questions removed there are skipped by bank().
+
    SAVED RESULTS are keyed by  subject | module | "<topic>.<level>"  (e.g.
    english | grammar | conjunctions.level1). Never rename an id that has results
    saved against it — to move a level, add its old → new ids to MOVED below. */
@@ -485,12 +489,102 @@
     return ((m && m.levels) || []).filter(l => l.topicId === topicId);
   }
 
-  // Questions for one level — js/questions/<subject>.js → module → topic → level.
-  function bank(subjectId, moduleId, levelId) {
+  // Every question in a level, removed ones included — js/questions/<subject>.js → module → topic → level,
+  // or a level added on the admin page (content.js).
+  function rawBank(subjectId, moduleId, levelId) {
+    const key = subjectId + "|" + moduleId + "|" + levelId;
+    if (customBanks[key]) return customBanks[key].length ? customBanks[key] : null;
     const parts = String(levelId || "").split(".");
     const s = (window.QUESTIONS && window.QUESTIONS[subjectId]) || {};
     const b = ((s[moduleId] || {})[parts[0]] || {})[parts[1]];
     return Array.isArray(b) && b.length ? b : null;
+  }
+  // The questions an assessment picks from: without the ones removed on the admin page.
+  const bankMemo = {};
+  function bank(subjectId, moduleId, levelId) {
+    const key = subjectId + "|" + moduleId + "|" + levelId;
+    if (key in bankMemo) return bankMemo[key];
+    const b = rawBank(subjectId, moduleId, levelId), h = hiddenQ[key];
+    const out = !b ? null : !h ? b : b.filter(q => !h[qKey(q)]);
+    return (bankMemo[key] = out && out.length ? out : null);
+  }
+  // A question's lasting name, for "remove this question": its id (admin-added questions), or a
+  // fingerprint of what it asks and answers (questions in js/questions/*.js).
+  function qKey(q) {
+    if (!q) return "";
+    if (q.id) return String(q.id);
+    const s = JSON.stringify([q.q, q.word, q.options, q.answer, q.pic, q.passage, q.fields, q.items, q.order, q.clock,
+      q.bar, q.circle, q.shade, q.parts, q.rows, q.cols, q.tap, q.part, q.spelling ? 1 : 0, q.typed ? 1 : 0]);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return "h" + h.toString(36);
+  }
+
+  /* ---------- modules, topics, levels and questions added on the admin page (content.js) ----------
+     They sit beside the ones in this file: custom: true marks them, so they can be taken out and put
+     back whenever the cloud copy changes. Removed levels keep their name for History and the reports. */
+  let customBanks = {}, hiddenQ = {};
+  const customRetired = {};
+  function flatten(m) {
+    m.levels = [];
+    m.topics.forEach(t => (t.levels || []).forEach(l => {
+      m.levels.push(Object.assign({}, l, { id: t.id + "." + l.id, levelNo: l.id, topicId: t.id, topicLabel: t.label, topicIcon: t.icon }));
+    }));
+  }
+  function applyCustom(c) {
+    c = c || {};
+    const qs = c.questions || {};
+    SUBJECTS.forEach(s => {
+      s.modules = s.modules.filter(m => !m.custom);
+      s.topics = s.modules;
+      s.modules.forEach(m => {
+        m.topics = m.topics.filter(t => !t.custom);
+        if (m.groups) m.groups = m.groups.filter(g => !g.custom);
+        m.topics.forEach(t => { t.levels = (t.levels || []).filter(l => !l.custom); });
+      });
+    });
+    customBanks = {}; hiddenQ = {};
+    Object.keys(bankMemo).forEach(k => { delete bankMemo[k]; });
+    Object.keys(customRetired).forEach(k => { delete customRetired[k]; });
+    const live = (x) => x && !x.removed;
+    (c.modules || []).filter(live).forEach(x => {
+      const s = subject(x.subjectId);
+      if (s && !byId(s.modules, x.id)) s.modules.push({ id: x.id, label: x.label, icon: x.icon || "📘", desc: x.desc || "", custom: true, topics: [], levels: [] });
+    });
+    (c.groups || []).filter(live).forEach(x => {
+      const m = topic(x.subjectId, x.moduleId);
+      if (m && !byId(m.groups, x.id)) (m.groups = m.groups || []).push({ id: x.id, label: x.label, icon: x.icon || "📚", desc: x.desc || "", custom: true });
+    });
+    (c.topics || []).filter(live).forEach(x => {
+      const m = topic(x.subjectId, x.moduleId);
+      if (m && !byId(m.topics, x.id)) m.topics.push({ id: x.id, label: x.label, icon: x.icon || "📘", desc: x.desc || "", group: x.group || undefined, custom: true, levels: [] });
+    });
+    (c.levels || []).forEach(x => {
+      const key = x.subjectId + "|" + x.moduleId + "|" + x.topicId + "." + x.id;
+      const t = moduleTopic(x.subjectId, x.moduleId, x.topicId);
+      if (!live(x) || !t) {
+        const tl = byId(c.topics, x.topicId);
+        customRetired[key] = (t ? t.label : tl ? tl.label : tidyId(x.topicId)) + " · " + x.label + (x.desc ? ": " + x.desc : "") + " (removed)";
+        return;
+      }
+      t.levels.push({ id: x.id, label: x.label, desc: x.desc || "", added: x.added, sessionSize: x.sessionSize || 15, hideCat: true,
+        catLabels: x.catLabels || {}, style: x.style || "", spellFirst: !!x.spellFirst, custom: true });
+      customBanks[key] = qs[x.id] || [];
+    });
+    Object.keys(c.hiddenQ || {}).forEach(k => {
+      const h = hiddenQ[k] = {};
+      (c.hiddenQ[k] || []).forEach(id => { h[id] = 1; });
+    });
+    // An added topic with every level removed isn't shown (nor an added group or module left empty).
+    SUBJECTS.forEach(s => {
+      s.modules.forEach(m => {
+        m.topics = m.topics.filter(t => !t.custom || t.levels.length);
+        if (m.groups) m.groups = m.groups.filter(g => !g.custom || m.topics.some(t => t.group === g.id));
+      });
+      s.modules = s.modules.filter(m => !m.custom || m.topics.length);
+      s.topics = s.modules;
+    });
+    SUBJECTS.forEach(s => s.modules.forEach(flatten));
   }
   // School years a level belongs to (accepts years: [3, 4] or year: 3).
   function levelYears(lvl) {
@@ -530,7 +624,8 @@
   function levelLabel(subjectId, moduleId, levelId) {
     const l = level(subjectId, moduleId, levelId);
     if (l) return l.topicLabel + " · " + levelName(l);
-    return RETIRED[subjectId + "|" + moduleId + "|" + levelId] || String(levelId || "Level").split(".").map(tidyId).join(" · ");
+    const key = subjectId + "|" + moduleId + "|" + levelId;
+    return RETIRED[key] || customRetired[key] || String(levelId || "Level").split(".").map(tidyId).join(" · ");
   }
   // Everything, e.g. "Grammar · Conjunctions · Level 1: Basic conjunctions — and, but, or"
   function fullLabel(subjectId, moduleId, levelId) {
@@ -546,7 +641,7 @@
 
   window.DATA = {
     DEFAULT_SESSION_SIZE, SCHOOL_YEARS, SUBJECTS, GAMES, RETIRED_GAMES, BADGES, MOVED, REPLAY_BONUS, QUEST_BONUS, NEW_DAYS, games, game, anyGame,
-    subject, topic, level, moduleTopics, moduleTopic, moduleEntries, topicGroup, topicLevels, bank, levelCount, topicCount,
+    subject, topic, level, moduleTopics, moduleTopic, moduleEntries, topicGroup, topicLevels, bank, rawBank, qKey, applyCustom, levelCount, topicCount,
     levelYears, yearTopics, topicLabel, levelLabel, levelName, fullLabel, catLabel
   };
 })();
