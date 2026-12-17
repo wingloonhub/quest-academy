@@ -165,8 +165,9 @@
       // Wing, 2026-12-17: "hear the voice in english, but have to type the bahasa word … nyanyi or menyanyi
       // or bernyanyi .. also consider correct"
       id: "translate", file: "hear-english-write-bahasa.docx", title: "Hear English, write Bahasa", style: "Subjective",
-      blurb: "The app says an English word; the child types it in Bahasa Melayu. More than one right answer (nyanyi, menyanyi, bernyanyi).",
-      note: "Add it in the app under Bahasa → Pemahaman & Kosa kata → New sub-topic of Kosa kata, e.g. “Dengar & Terjemah” — then each new file is the next level there.",
+      blurb: "Only for Bahasa → Dengar & Terjemah. The app says an English word; the child types it in Bahasa Melayu. More than one right answer (nyanyi, menyanyi, bernyanyi).",
+      note: "In the app: Add a level from Word → Bahasa → Dengar & Terjemah, then a topic (e.g. Kata kerja, Haiwan, Makanan — or a new one). This template is only for Dengar & Terjemah, and Dengar & Terjemah only takes this template.",
+      only: { subjectId: "bahasa", moduleId: "dengar_terjemah" },
       prompt: [
         "Write [20] questions for a [9]-year-old learning Bahasa Melayu, on [TOPIC — e.g. action words, things at home, animals, food]. The app says an English word aloud, and the child types it in Bahasa Melayu.",
         "",

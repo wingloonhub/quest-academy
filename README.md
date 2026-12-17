@@ -338,7 +338,11 @@ straight away.
   in English and `Say in Bahasa: nyanyi` in Malay — e.g. hear the English word,
   type the Bahasa one. A typed answer can list its other right forms:
   `Answer: nyanyi / menyanyi / bernyanyi`, or `Also accept: menyanyi, bernyanyi`;
-  a wrong answer then shows "also right: …". `Clock: 3:45` and `Fraction picture: circle 3/8` make the
+  a wrong answer then shows "also right: …". Those hear-one-language, write-the-other
+  questions (the Hear English, write Bahasa template) only go in **Bahasa → 🎧 Dengar &
+  Terjemah**, and that module only takes them — checked when a level is added and when
+  levels are dragged (`DATA.LISTEN_TRANSLATE`). The template's **➕ Add a level** opens
+  Add a level already set to that module. `Clock: 3:45` and `Fraction picture: circle 3/8` make the
   app draw a clock or a shaded shape. `Correct order: a / b / c` (in the right
   order — the test mixes them up) = put in order, for numbers, words, days or
   steps. `Colour: bar, 8 parts` (or `circle, 6 parts`, `grid, 3 x 4`) with

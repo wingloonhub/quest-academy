@@ -3944,7 +3944,7 @@
       <p class="muted small" style="margin:-4px 0 10px">One for each type of question. <b>📋 ChatGPT</b> gives the instruction to paste into ChatGPT, so it writes the questions in the template's format.</p>
       <div class="qa-tpls">${TPL.list.concat(TPL.all ? [TPL.all] : []).map(t => `<div class="qa-tpl">
           <div class="qa-tpl-main"><b>${esc(t.title)}</b> <span class="qa-tag">${esc(t.style)}</span><small>${esc(t.blurb)}</small></div>
-          <div class="qa-tpl-acts">
+          <div class="qa-tpl-acts">${t.only ? `<button class="btn ghost sm" data-qtpladd="${esc(t.id)}" type="button">➕ Add a level</button>` : ""}
             <a class="btn ghost sm" href="${esc(tplHref(t))}" download="${esc(tplName(t))}">⬇️ Word</a>
             ${t.prompt ? `<button class="btn ghost sm" data-qprompt="${esc(t.id)}" type="button">📋 ChatGPT</button>` : ""}
           </div>
@@ -3961,6 +3961,9 @@
     if (add) add.onclick = () => { qAdd = { form: { subjectId: DATA.SUBJECTS[0].id } }; renderQAdd(); };
     $$("[data-qsubj]").forEach(b => { b.onclick = () => renderQSubject(b.dataset.qsubj); });
     $$("[data-qprompt]").forEach(b => { b.onclick = () => renderQPrompt(b.dataset.qprompt); });
+    $$("[data-qtpladd]").forEach(b => {
+      b.onclick = () => { const t = TPL.list.filter(x => x.id === b.dataset.qtpladd)[0]; qAdd = { form: { subjectId: t.only.subjectId, moduleId: t.only.moduleId } }; renderQAdd(); };
+    });
   }
   const backToQuestions = () => { adminTab = "questions"; renderAdminPage(); };
 
@@ -4071,7 +4074,7 @@
     const m = moduleId ? DATA.adminModule(subjectId, moduleId) : null, g = groupId ? DATA.adminGroup(subjectId, moduleId, groupId) : null;
     if (kind !== "module" && !m) return;
     const where = kind === "module" ? DATA.subject(subjectId).label : m.label + (g ? " › " + g.label : "");
-    const ph = kind === "module" ? "e.g. Dengar & Terjemah" : kind === "group" ? "e.g. Kosa kata" : "e.g. Kata kerja";
+    const ph = kind === "module" ? "e.g. Peribahasa" : kind === "group" ? "e.g. Kosa kata" : "e.g. Kata kerja";
     showForm("➕ New " + what, `<div class="field qa-name"><label for="fmName">Name</label>
         <div class="qa-name-row"><input id="fmName" maxlength="60" placeholder="${esc(ph)}" autocomplete="off"/>
           <input id="fmIcon" class="qa-icon" maxlength="4" placeholder="${icon0}" aria-label="Icon (an emoji, optional)" autocomplete="off"/></div></div>
@@ -4125,6 +4128,15 @@
     topicMembers(t, subjectId, moduleId, topicId).map((x, i) => ({ x, i }))
       .sort((a, b) => (a.x.key === last) - (b.x.key === last) || lvlNo(a.x.label) - lvlNo(b.x.label) || a.i - b.i)
       .forEach((o, i) => { if (o.x.label !== "Level " + (i + 1)) o.x.set("Level " + (i + 1)); });
+  }
+  // 🎧 Dengar & Terjemah: only Hear English, write Bahasa levels go in, and they don't leave. "" = the move is fine.
+  function moveRule(subjectId, fromModule, levels, toModule) {
+    const LT = DATA.LISTEN_TRANSLATE, from = LT.isHere(subjectId, fromModule), to = LT.isHere(subjectId, toModule);
+    if (from === to) return "";
+    const tr = (l) => LT.isLevel(subjectId, fromModule, l.id);
+    if (to && levels.some(l => !tr(l))) return "Only " + LT.template + " levels go in 🎧 Dengar & Terjemah.";
+    if (from && levels.some(tr)) return LT.template + " levels stay in 🎧 Dengar & Terjemah — move it to another topic there.";
+    return "";
   }
   // Move one level (l = DATA.level) to the end of another topic. Its results follow it (`was` → DATA.MOVED),
   // and so do its removed questions. Returns its new id in that module ("topic.level").
@@ -4374,7 +4386,7 @@
             <span class="qa-acts">${btn(`data-qren="group|${esc(m.id)}|${esc(e.group.id)}"`, "✏️ Rename")}${btn(`data-qnew="topic|${esc(m.id)}|${esc(e.group.id)}"`, "➕ Sub-topic")}${btn(`data-qdel="group|${esc(m.id)}|${esc(e.group.id)}"`, "🗑️ Remove")}</span></div>
             ${e.topics.map(tp => topicBlock(m, tp)).join("") || `<div class="qa-drop-hint">No sub-topics yet — ➕ Sub-topic, or drag a topic you added here.</div>`}</div>`).join("");
       return `<details class="qa-module" data-qmod="${esc(m.id)}"${qOpenModules[subjectId + "|" + m.id] ? " open" : ""}>
-          <summary data-drop-mod="${esc(m.id)}"><span>${esc(m.icon || "📘")} <b>${esc(m.label)}</b> <small class="muted">${plural(m.levels.length, "level")}</small>${m.custom ? tag("added here") : ""}${m.levels.length ? "" : DATA.topic(subjectId, m.id) ? tag("coming soon") : tag("not shown yet")}</span></summary>
+          <summary data-drop-mod="${esc(m.id)}"><span>${esc(m.icon || "📘")} <b>${esc(m.label)}</b> <small class="muted">${plural(m.levels.length, "level")}</small>${m.custom ? tag("added here") : ""}${DATA.LISTEN_TRANSLATE.isHere(subjectId, m.id) ? tag("Hear English, write Bahasa only") : ""}${m.levels.length ? "" : DATA.topic(subjectId, m.id) ? tag("coming soon") : tag("not shown yet")}</span></summary>
           <div class="qa-mod-body" data-drop-mod="${esc(m.id)}">
             <div class="qa-mod-actions">${btn(`data-qren="module|${esc(m.id)}|"`, "✏️ Rename module")}${btn(`data-qnew="topic|${esc(m.id)}|"`, "➕ Topic")}${btn(`data-qnew="group|${esc(m.id)}|"`, "➕ Group")}${btn(`data-qdel="module|${esc(m.id)}|"`, "🗑️ Remove module")}</div>
             ${inner || `<div class="qa-drop-hint">No topics yet — ➕ Topic.</div>`}
@@ -4413,6 +4425,8 @@
       if (kind === "level") {
         const [m2, t2] = to.dropTopic.split("|"), l = DATA.level(subjectId, mid, id);
         if (!l || (m2 === mid && t2 === l.topicId)) return;
+        const no = moveRule(subjectId, mid, [l], m2);
+        if (no) return toast(no, "bad");
         let flat = null;
         done = CONTENT.change(t => { flat = moveLevelIn(t, subjectId, mid, l, m2, t2); }).then(() => {
           const now = flat && DATA.level(subjectId, m2, flat);
@@ -4422,6 +4436,8 @@
         const [m2, g2] = to.dropGroup ? to.dropGroup.split("|") : [to.dropMod, ""];
         const tp = DATA.adminTopic(subjectId, mid, id);
         if (!tp || (m2 === mid && (tp.group || "") === (g2 || ""))) return;
+        const no = moveRule(subjectId, mid, DATA.topicLevels(subjectId, mid, id), m2);
+        if (no) return toast(no, "bad");
         qOpenModules[subjectId + "|" + m2] = true;
         done = CONTENT.change(t => moveTopicIn(t, subjectId, mid, id, m2, g2)).then(() => toast("Moved “" + tp.label + "”.", "good"));
       }
@@ -4504,6 +4520,8 @@
       if (entry && !(size >= 1)) { $("#qlErr").textContent = "Questions in each test: 1 or more."; return; }
       const [m2, t2] = $("#qlTopic").value.split("|"), moving = m2 !== moduleId || t2 !== l.topicId;
       if (!entry && !moving) { $("#qlErr").textContent = "Pick another topic first."; return; }
+      const no = moving ? moveRule(subjectId, moduleId, [l], m2) : "";
+      if (no) { $("#qlErr").textContent = no; return; }
       $("#qlSave").disabled = true;
       let flat = levelId;
       CONTENT.change(t => {
@@ -4551,6 +4569,7 @@
           <div class="field"><label for="qfSubj">Subject</label><select id="qfSubj">${DATA.SUBJECTS.map(x => opt(x.id, x.label, x.id === s.id)).join("")}</select></div>
           <div class="field"><label for="qfMod">Module</label><select id="qfMod">${mods.map(x => opt(x.id, x.label, x.id === f.moduleId)).join("")}${opt("__new", "➕ New module…", f.moduleId === "__new")}</select></div>
           ${f.moduleId === "__new" ? nameField("qfModName", "New module's name", f.qfModName, "e.g. Measurement", "qfModIcon", f.qfModIcon) : ""}
+          ${DATA.LISTEN_TRANSLATE.isHere(s.id, f.moduleId) ? `<small class="muted qa-help qa-only">🎧 Only the <b>${esc(DATA.LISTEN_TRANSLATE.template)}</b> template goes here — every question needs a “Say in English:” line.</small>` : ""}
           <div class="field"><label for="qfTopic">Topic</label><select id="qfTopic">
             ${entries.map(e => e.topic ? opt(e.topic.id, e.topic.label, e.topic.id === f.topicId)
               : e.topics.length ? `<optgroup label="${esc(e.group.label)}">${e.topics.map(t => opt(t.id, e.group.label + " › " + t.label, t.id === f.topicId)).join("")}</optgroup>` : "").join("")}
@@ -4637,6 +4656,12 @@
       const doc = await DOCX_IMPORT.read(await qAdd.form.file.arrayBuffer());
       const parsed = DOCX_IMPORT.parse(doc.lines);
       if (!parsed.questions.length) throw new Error("No questions were found. Each question needs its number at the start, like “1.” — see the Word template.");
+      const LT = DATA.LISTEN_TRANSLATE, here = LT.isHere(qAdd.form.subjectId, qAdd.form.moduleId);
+      if (!here && parsed.questions.some(LT.isQuestion)) throw new Error("This is a " + LT.template + " file (it has “Say in English:” lines). It can only go in " + LT.name + " — choose that module above.");
+      if (here) {
+        if (!parsed.questions.some(LT.isQuestion)) throw new Error("🎧 Dengar & Terjemah only takes the " + LT.template + " template — every question needs a “Say in English:” line. Download that template on the Questions tab.");
+        parsed.questions.forEach(q => { if (!LT.isQuestion(q)) q.problems.push("No “Say in English:” line — Dengar & Terjemah only takes " + LT.template + " questions."); });
+      }
       const refs = parsed.questions.map(q => q.picRef).filter((r, i, a) => r && a.indexOf(r) === i), pics = {};
       for (let i = 0; i < refs.length; i++) { btn.textContent = `Reading pictures (${i + 1} of ${refs.length})…`; pics[refs[i]] = await shrinkPicture(doc.media[refs[i]]); }
       parsed.questions.forEach(q => {

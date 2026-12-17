@@ -144,7 +144,11 @@
                   catLabels: { PILIH: "Pilih perkataan (English → Bahasa Melayu)", EJA: "Dengar & eja" } }
               ] }
           ] },
-        { id: "penulisan",           label: "Penulisan",                   icon: "✍️", desc: "Membina ayat, karangan pendek dan surat",                 topics: [] }
+        { id: "penulisan",           label: "Penulisan",                   icon: "✍️", desc: "Membina ayat, karangan pendek dan surat",                 topics: [] },
+        // Wing, 2026-12-18: "Dengar & Terjemah should be a category in bahasa by module and the template for
+        // this should always be for this only". Its topics and levels are added on the admin page, from the
+        // Hear English, write Bahasa template only (LISTEN_TRANSLATE).
+        { id: "dengar_terjemah",     label: "Dengar & Terjemah",           icon: "🎧", desc: "Dengar perkataan bahasa Inggeris, tulis dalam Bahasa Melayu", topics: [] }
       ]
     },
     {
@@ -698,6 +702,14 @@
   }
   function adminTopic(subjectId, moduleId, topicId) { const m = adminModule(subjectId, moduleId); return m ? byId(m.allTopics || m.topics, topicId) : null; }
   function adminGroup(subjectId, moduleId, groupId) { const m = adminModule(subjectId, moduleId); return m ? byId(m.allGroups || m.groups, groupId) : null; }
+  // 🎧 Dengar & Terjemah takes only "hear one language, write the other" questions (the Hear English, write
+  // Bahasa template: "Say in English:" / "Say in Bahasa:" → say + sayLang), and those go nowhere else.
+  const LISTEN_TRANSLATE = {
+    subjectId: "bahasa", moduleId: "dengar_terjemah", name: "Bahasa → 🎧 Dengar & Terjemah", template: "Hear English, write Bahasa",
+    isQuestion: (q) => !!(q && q.say && q.sayLang),
+    isLevel(subjectId, moduleId, levelId) { const b = rawBank(subjectId, moduleId, levelId); return !!(b && b.length && b.every(LISTEN_TRANSLATE.isQuestion)); },
+    isHere: (subjectId, moduleId) => subjectId === LISTEN_TRANSLATE.subjectId && moduleId === LISTEN_TRANSLATE.moduleId
+  };
   // A built-in topic's own levels, wherever they are now: { id, key (their place in this file), label (their own) }.
   function homeLevels(subjectId, moduleId, topicId) {
     const s = subject(subjectId), m = s && byId(builtIn(s, "modules"), moduleId), t = m && byId(builtIn(m, "topics"), topicId);
@@ -774,7 +786,7 @@
     DEFAULT_SESSION_SIZE, SCHOOL_YEARS, SUBJECTS, GAMES, RETIRED_GAMES, BADGES, MOVED, REPLAY_BONUS, QUEST_BONUS, NEW_DAYS, games, game, anyGame,
     subject, topic, level, moduleTopics, moduleTopic, moduleEntries, topicGroup, topicLevels, bank, rawBank, qKey, applyCustom, levelCount, topicCount,
     levelYears, yearTopics, topicLabel, levelLabel, levelName, fullLabel, catLabel,
-    adminModules, adminModule, adminEntries, adminTopic, adminGroup, builtInName, homeLevels,
+    adminModules, adminModule, adminEntries, adminTopic, adminGroup, builtInName, homeLevels, LISTEN_TRANSLATE,
     // a built-in name as it is in this file, before any ✏️ rename on the admin page
     originalName,
   };

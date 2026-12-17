@@ -99,7 +99,7 @@ const marker = () => new Paragraph({ alignment: AlignmentType.CENTER, spacing: {
 function build(t) {
   const isAll = t.id === "all";
   const rows = isAll
-    ? [T.list[0].rules[0]].concat(...T.list.map(x => x.rules.filter(r => r[0] !== "A question"))).concat(t.rules)
+    ? [T.list[0].rules[0]].concat(...T.list.filter(x => !x.only).map(x => x.rules.filter(r => r[0] !== "A question"))).concat(t.rules)
         .filter((r, i, a) => a.findIndex(y => y[0] === r[0] && y[1].join() === r[1].join()) === i)
     : t.rules;
   const kids = [
