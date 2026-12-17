@@ -870,6 +870,15 @@
       return changed;
     },
 
+    // Levels moved on the admin page (new entries in DATA.MOVED): results saved at the old place follow them.
+    relocate() {
+      const before = stable(forCloud(STORE.state));
+      const after = normalise(STORE.state);
+      if (stable(forCloud(after)) === before) return false;
+      STORE.state = after;
+      STORE.save({ immediate: true });
+      return true;
+    },
     snapshot() { return clone(STORE.state); },
     setSyncer(fn) { syncer = fn; },
     onChange(fn) { listeners.push(fn); },

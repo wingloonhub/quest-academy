@@ -12,6 +12,8 @@
      5. A picture pasted under the question line → a picture question.
      6. Voice:  "Spell: Jumaat" → the device reads the word aloud and the child spells it.
                 "Say: Jumaat"   → a 🔊 button reads it aloud; then choices or a typed answer as usual.
+                "Say in English: sing" → read in English (on a Bahasa question: hear English, write the Bahasa:
+                Answer: nyanyi / Also accept: menyanyi / bernyanyi). "Say in Bahasa:" is the other way round.
      7. Optional: "Explain: …" (shown after a wrong answer), "Section A · Borrowing once" or
         "Group: Borrowing once" (weak areas in the reports).
      8. Drawn by the app:  "Clock: 3:45"  ·  "Fraction picture: circle 3/8" (or bar).
@@ -240,7 +242,7 @@
 
   const KEY_RE = /^\s*(answer\s*key|answers?\s*key|answers|jawapan|skema jawapan|kunci jawapan)\b[\s:.\-–—]*/i;
   const Q_RE = /^(?:q(?:uestion)?\s*|soalan\s*)?(\d{1,3})\s*[.):]\s*(.*)$/i;
-  const FIELD_RE = /^(correct answer|correct order|order|colour|color|shade|clock|fraction picture|answer|ans|jawapan|also accept|accept|alt|explain|explanation|penerangan|unit before|unit|spell|eja|say|listen|dengar|picture|gambar|group|kumpulan|working|name|student|nama|date|tarikh|kelas|class)\s*[:：]\s*(.*)$/i;
+  const FIELD_RE = /^(correct answer|correct order|order|colour|color|shade|clock|fraction picture|answer|ans|jawapan|also accept|accept|alt|explain|explanation|penerangan|unit before|unit|spell|eja|say in english|say in bahasa|say in malay|english|say|listen|dengar|picture|gambar|group|kumpulan|working|name|student|nama|date|tarikh|kelas|class)\s*[:：]\s*(.*)$/i;
   const WORKSHEET_WORDS = /^(working|answer|ans|jawapan|kerja|name|nama|student|date|tarikh|class|kelas)$/i;
   const SECTION_RE = /^(?:section|bahagian)\s+[A-Z0-9]{1,3}\b\s*[·:|.\-–—]*\s*(.*)$/i;
 
@@ -402,6 +404,18 @@
     return finishQuestions(questions, keyVals, skipped);
   }
 
+  // "Also accept:" — " / " between. Words (no numbers: "1,000" has a comma) may also come as
+  // "menyanyi/bernyanyi" or "menyanyi, bernyanyi" — split on commas only when every piece is one word,
+  // so "No, it isn't" stays whole.
+  function altSplit(v) {
+    if (/\d/.test(v)) return v.split(/\s+\/\s+|\s*;\s*|\s+or\s+/i).map(tidy).filter(Boolean);
+    const out = [];
+    v.split(/\s*\/\s*|\s*;\s*|\s+or\s+/i).map(tidy).filter(Boolean).forEach(p => {
+      const bits = p.split(/\s*,\s*/).map(tidy).filter(Boolean);
+      if (bits.length > 1 && bits.every(b => !/\s/.test(b))) out.push(...bits); else out.push(p);
+    });
+    return out;
+  }
   function addField(cur, key, value) {
     const k = key.toLowerCase(), v = tidy(value);
     if (/^[_\s.…]*$/.test(v)) return;           // a space to write in, not an answer
@@ -412,12 +426,15 @@
     else if (k === "colour" || k === "color" || k === "shade") cur.fields.colour = v;   // "bar, 8 parts" / "grid, 3 x 4"
     else if (k === "clock") cur.fields.clock = v;                                        // "3:45" — the app draws the clock
     else if (k === "fraction picture") cur.fields.fracPic = v;                           // "circle 3/8" — the app draws it
-    else if (k === "also accept" || k === "accept" || k === "alt") cur.fields.alt = (cur.fields.alt || []).concat(v.split(/\s+\/\s+|\s*;\s*|\s+or\s+/i).map(tidy).filter(Boolean));
+    else if (k === "also accept" || k === "accept" || k === "alt") cur.fields.alt = (cur.fields.alt || []).concat(altSplit(v));
     else if (k === "explain" || k === "explanation" || k === "penerangan") cur.fields.explain = v;
     else if (k === "unit") cur.fields.unit = v;
     else if (k === "unit before") cur.fields.unitBefore = v;
     else if (k === "spell" || k === "eja") cur.fields.spell = v;
     else if (k === "say" || k === "listen" || k === "dengar") cur.fields.say = v;
+    // "Say in English: sing" on a Bahasa question — hear English, write (or pick) the Bahasa word; and the other way round
+    else if (k === "say in english" || k === "english") { cur.fields.say = v; cur.fields.sayLang = "en-GB"; }
+    else if (k === "say in bahasa" || k === "say in malay") { cur.fields.say = v; cur.fields.sayLang = "ms-MY"; }
     // working / name / date lines on the worksheet: nothing to keep
   }
 
@@ -446,6 +463,8 @@
       // "Is 7 odd or even?   Answer: ______" — the blank at the end is where the child writes; drop it
       let text = blanks(c.text || "").replace(/\s*\n\s*/g, "\n").replace(/\s*\b(answer|ans|jawapan)\s*:\s*___\s*$/i, "").trim();
       const f = c.fields;
+      // "Say in English: sing" with no question words → "Listen, then write it in Bahasa Melayu."
+      const heardIn = f.sayLang === "en-GB" ? "Bahasa Melayu" : f.sayLang === "ms-MY" ? "English" : "";
       const keyE = (keyVals[c.num] || [])[c.seen - 1], keyV = keyE ? keyE.v : null;
       const cellExtra = keyE && !f.answer ? keyE.extras[0] : null;     // the cell after the answer (e.g. its words)
       let answer = f.answer != null && f.answer !== "" ? f.answer : keyV;
@@ -481,7 +500,7 @@
         let items = f.order.split(/\s*\|\s*|\s+\/\s+/).map(tidy).filter(Boolean);
         if (items.length < 2) items = f.order.split(/\s*[\/;]\s*/).map(tidy).filter(Boolean);
         q.items = items;
-        if (f.say) q.say = f.say;
+        if (f.say) { q.say = f.say; if (f.sayLang) q.sayLang = f.sayLang; }
         if (c.options.length) problems.push("A put-in-order question can't also have choices A, B, C… — remove them.");
         if (items.length < 2) problems.push("\"Correct order:\" needs at least 2 items, with \" / \" between them.");
         else if (items.length > 8) problems.push("Up to 8 items can be put in order — this has " + items.length + ".");
@@ -521,8 +540,8 @@
         if (!/^[A-Za-z][A-Za-z' -]*$/.test(f.spell)) problems.push("Spell: words can only have letters, spaces, ' and -.");
         if (text) q.note = text;
       } else if (c.options.length) {
-        q.kind = "mcq"; q.q = text || (q.picRef ? "What is this?" : ""); q.options = c.options;
-        if (f.say) q.say = f.say;
+        q.kind = "mcq"; q.q = text || (q.picRef ? "What is this?" : heardIn ? "Listen, then choose it in " + heardIn + "." : ""); q.options = c.options;
+        if (f.say) { q.say = f.say; if (f.sayLang) q.sayLang = f.sayLang; }
         if (c.options.length < 2) problems.push("Only one choice (A) was found — a multiple-choice question needs at least two.");
         if (new Set(c.options.map(norm)).size !== c.options.length) problems.push("Two of the choices are the same.");
         if (c.options.some(o => !o)) problems.push("One of the choices is empty.");
@@ -555,7 +574,7 @@
         // "Number of groups: ___   Items in each group: ___" → Answer: 2 / 6.
         const k = c.fieldLabels ? c.fieldLabels.length : (text.match(/___/g) || []).length;
         q.kind = "multi"; q.q = text || (q.picRef ? "What is this?" : "");
-        if (f.say) q.say = f.say;
+        if (f.say) { q.say = f.say; if (f.sayLang) q.sayLang = f.sayLang; }
         let parts = answer ? answer.split(/\s+\/\s+|\s*;\s*/).map(tidy).filter(Boolean) : [];
         if (parts.length !== k && keyE && !f.answer && [keyE.v].concat(keyE.extras).length >= k) {
           parts = [keyE.v].concat(keyE.extras).slice(0, k);
@@ -568,11 +587,17 @@
           q.instr = parts.every(p => /^[\d.,:\/\s-]+$/.test(p)) ? "Tap a box, then type the number." : "Tap a box, then type the word.";
         }
       } else {
-        q.kind = "typed"; q.typed = true; q.q = text || (q.picRef ? "What is this?" : "");
-        if (f.say) q.say = f.say;
+        q.kind = "typed"; q.typed = true; q.q = text || (q.picRef ? "What is this?" : heardIn ? "Listen, then write it in " + heardIn + "." : "");
+        if (f.say) { q.say = f.say; if (f.sayLang) q.sayLang = f.sayLang; }
         if (answer == null || answer === "") problems.push("No answer — add \"Answer: …\" under it, or put it in the Answer Key.");
         else {
-          let word = answer.replace(/\s*\((?:or|also)[^)]*\)\s*$/i, "").trim();
+          // Other right words written into the answer itself (word answers only — "3 / 4" stays one answer):
+          // "nyanyi / menyanyi / bernyanyi", "nyanyi (or menyanyi)"
+          let extraAlt = [];
+          const orM = /\s*\((?:or|also)\s+([^)]*)\)\s*$/i.exec(answer);
+          let word = (orM ? answer.slice(0, orM.index) : answer).trim();
+          if (orM && !/\d/.test(answer)) extraAlt = orM[1].split(/\s*[\/,;]\s*|\s+or\s+/i).map(tidy).filter(Boolean);
+          if (!/\d/.test(word) && /\s\/\s/.test(word)) { const ps = word.split(/\s+\/\s+/).map(tidy).filter(Boolean); word = ps[0]; extraAlt = ps.slice(1).concat(extraAlt); }
           // Working in the answer: "58 + 29 = 87 books" → the answer is "87 books", the working explains it.
           const eq = /^([^=]*\d[^=]*?[+\-−–×x*÷\/][^=]*?\d[^=]*?)=\s*([^=]+)$/.exec(word);
           if (eq) { if (!q.explain) q.explain = word; word = tidy(eq[2]); }
@@ -585,7 +610,7 @@
             else if (!unitOff && (m = /^(\d[\d,]*(?:\.\d+)?)\s+([A-Za-z][A-Za-z ]*[a-z])$/.exec(word))) { word = m[1]; q.unit = m[2]; }
           }
           q.word = word;
-          q.alt = (f.alt || []).filter(a => norm(a) !== norm(word));
+          q.alt = extraAlt.concat(f.alt || []).filter((a, i, all) => norm(a) !== norm(word) && all.findIndex(b => norm(b) === norm(a)) === i);
           if (!q.alt.length) delete q.alt;
         }
       }

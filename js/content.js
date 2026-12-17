@@ -3,7 +3,8 @@
    js/questions/*.js, so adding an assessment needs no code change and no "push code".
 
    Where it's kept (per account, so every device signed in to the account gets it):
-     users/{uid}/content/tree      → { modules, groups, topics, levels, hiddenQ, updatedAt }
+     users/{uid}/content/tree      → { modules, groups, topics, levels, hiddenQ, names, hidden, placed, updatedAt }
+                                     (a level moved to another topic lists its old places in `was`)
      users/{uid}/content/L_<level> → { questions: [...] }   one document per added level
      users/{uid}/pics/<id>         → { d: "data:image/jpeg;base64,…" }   one per picture
    This device keeps a copy (localStorage; pictures in IndexedDB), so the app opens straight away and
@@ -20,12 +21,16 @@
   let acct = "guest", tree = blank(), questions = {}, lastPull = 0;
   const listeners = [];
 
-  function blank() { return { v: 1, modules: [], groups: [], topics: [], levels: [], hiddenQ: {}, updatedAt: 0 }; }
+  function blank() { return { v: 1, modules: [], groups: [], topics: [], levels: [], hiddenQ: {}, names: {}, hidden: {}, placed: {}, updatedAt: 0 }; }
   function tidyTree(t) {
     const b = blank();
     if (!t || typeof t !== "object") return b;
     ["modules", "groups", "topics", "levels"].forEach(k => { b[k] = Array.isArray(t[k]) ? t[k].filter(x => x && x.id) : []; });
     b.hiddenQ = t.hiddenQ && typeof t.hiddenQ === "object" ? t.hiddenQ : {};
+    const map = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    b.names = map(t.names);     // built-in names changed (✏️)
+    b.hidden = map(t.hidden);   // built-in modules, groups, topics, levels removed (in the bin)
+    b.placed = map(t.placed);   // built-in levels moved to another topic
     b.updatedAt = Number(t.updatedAt) || 0;
     return b;
   }
@@ -35,7 +40,11 @@
     try { localStorage.setItem(LS + acct, JSON.stringify({ tree, questions })); }
     catch (e) { console.warn("[content] couldn't keep a copy on this device:", e); }
   }
-  function apply() { if (window.DATA && DATA.applyCustom) DATA.applyCustom(Object.assign({}, tree, { questions })); }
+  function apply() {
+    if (window.DATA && DATA.applyCustom) DATA.applyCustom(Object.assign({}, tree, { questions }));
+    // a level moved to another topic takes its results with it
+    if (window.STORE && STORE.relocate) STORE.relocate();
+  }
   function emit() { listeners.forEach(fn => { try { fn(); } catch (e) { console.error(e); } }); }
   const cloud = () => (window.AUTH && AUTH.user && AUTH.cloud ? AUTH.cloud : null);
 

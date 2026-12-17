@@ -305,15 +305,15 @@ after you do something on a tab it stays on that tab.
   admin PIN again before deleting (wrong PINs count towards the 60-second lock),
 - change the PIN or lock the page. Leaving the page locks it again.
 
-**Questions** — add assessments from Word, and remove questions. No code and no
+**Questions** — add assessments from Word, organise them, and remove questions. No code and no
 "push code": what's added here reaches every device signed in to the account
 straight away.
 
 - **📄 Word templates** — one for each type of question, each with **⬇️ Word**
   and **📋 ChatGPT** (an instruction to paste into ChatGPT, so it writes the
   questions in that template's format): Multiple choice, Typed answers,
-  Picture questions, Listening, Put in order, Colour in — and All types in one
-  file. They're made from `js/templates.js` by `templates/make-template.js`.
+  Picture questions, Listening, Hear English write Bahasa, Put in order,
+  Colour in — and All types in one file. They're made from `js/templates.js` by `templates/make-template.js`.
 - **➕ Add a level from Word** — write the questions in a Word template, then:
   1. choose the subject and module, and the topic — or **New module**, **New
      topic**, or **New sub-topic** (inside an existing group of sub-topics, like
@@ -334,7 +334,11 @@ straight away.
   or more answer boxes. A picture pasted under the question makes a picture
   question (`PICTURE: what it shows` above it says which picture goes there).
   `Spell: word` = listen and spell; `Say: word` = a 🔊 button that
-  reads it aloud. `Clock: 3:45` and `Fraction picture: circle 3/8` make the
+  reads it aloud (in the subject's language); `Say in English: sing` reads it
+  in English and `Say in Bahasa: nyanyi` in Malay — e.g. hear the English word,
+  type the Bahasa one. A typed answer can list its other right forms:
+  `Answer: nyanyi / menyanyi / bernyanyi`, or `Also accept: menyanyi, bernyanyi`;
+  a wrong answer then shows "also right: …". `Clock: 3:45` and `Fraction picture: circle 3/8` make the
   app draw a clock or a shaded shape. `Correct order: a / b / c` (in the right
   order — the test mixes them up) = put in order, for numbers, words, days or
   steps. `Colour: bar, 8 parts` (or `circle, 6 parts`, `grid, 3 x 4`) with
@@ -343,12 +347,32 @@ straight away.
   `Correct answer: C`, `**bold**` and `- A)` (the way ChatGPT often writes)
   are read too. The templates have an example of each, and the worksheets in
   Materials are read the same way.
-- **🗑️ Remove questions** — open a subject, then any level (built-in ones too)
-  to see all its questions; **Remove** takes one out of the tests, **Put back**
-  returns it. Levels added here also have their settings (title, questions per
-  test, type) and **Remove this level**; added topics and modules can be
-  removed too. Removed levels are listed under the subject and can be put back.
-  Results already done always stay in History and the reports.
+- **🗂️ Organise** — open a subject:
+  - **⠿ Drag** a level (built-in or added) onto any topic in the subject — in
+    another module too — and it moves there, at the end. Both topics are
+    numbered again (Level 1, 2, 3…). Drag a topic added here onto another
+    module or group (or onto a closed module's title) to move it with its
+    levels. Mouse or finger. Results already done, and questions removed from
+    the level, always move with it: an added level lists its old places in
+    `was`, a built-in one is kept in `tree.placed` (its new topic, number and
+    old places) — both become `DATA.MOVED`, the way built-in levels that
+    moved keep their results.
+  - **➕ New module** / **➕ Topic** / **➕ Group** / **➕ Sub-topic** make empty
+    ones to drag levels into (or to choose in Add a level). Your son doesn't
+    see an empty one until it has a level; a built-in topic or module emptied
+    by moving its levels away is hidden from him too ("coming soon" ones stay).
+  - **✏️** renames any module, group, topic or level title, built-in ones too
+    (the level number stays automatic). A built-in name left empty goes back
+    to the original. New names show everywhere, reports included.
+  - **🗑️ Remove** (a confirm popup first) hides a module, group, topic or level
+    — built-in ones too (`tree.hidden`). Everything removed waits in the
+    **🗑️ Bin** at the bottom of the subject's page; **↩ Put back** returns it
+    where it was, with whatever was removed with it. Results already done
+    always stay in History and the reports.
+  - Tap any level to see all its questions; **Remove** takes one out of the
+    tests, **Put back** returns it. A level's page can also move it (**Topic**)
+    or remove it; levels added here also have their title, questions per test
+    and type.
 
 Forgot the PIN? Tap **Forgot the PIN?** and confirm the account password to
 choose a new one. Five wrong PINs in a row lock the pad for 60 seconds.

@@ -427,7 +427,8 @@
 
   /* Levels that have moved. Results saved before a move still use the old
      ids, so STORE maps them to the new place whenever it loads or syncs:
-     "subject|old module|old level" → [new module, new "<topic>.<level>"]. */
+     "subject|old module|old level" → [new module, new "<topic>.<level>"].
+     Levels moved on the admin page are added here too (applyCustom, from each level's `was`). */
   const MOVED = {
     "english|conjunctions|level1":  ["grammar", "conjunctions.level1"],
     "english|pronouns|level1":      ["grammar", "pronouns.level1"],
@@ -494,6 +495,7 @@
   function rawBank(subjectId, moduleId, levelId) {
     const key = subjectId + "|" + moduleId + "|" + levelId;
     if (customBanks[key]) return customBanks[key].length ? customBanks[key] : null;
+    if (bankAlias[key]) { const p = bankAlias[key].split("|"); return rawBank(p[0], p[1], p[2]); }
     const parts = String(levelId || "").split(".");
     const s = (window.QUESTIONS && window.QUESTIONS[subjectId]) || {};
     const b = ((s[moduleId] || {})[parts[0]] || {})[parts[1]];
@@ -525,42 +527,127 @@
      back whenever the cloud copy changes. Removed levels keep their name for History and the reports. */
   let customBanks = {}, hiddenQ = {};
   const customRetired = {};
+  // Names changed on the admin page (✏️). Built-in modules, groups, topics and level titles keep their
+  // original name here, so clearing the new name puts it back.
+  const ORIGINAL = new WeakMap();
+  function rename(obj, field, name) {
+    if (!ORIGINAL.has(obj)) ORIGINAL.set(obj, {});
+    const o = ORIGINAL.get(obj);
+    if (!(field in o)) o[field] = obj[field];
+    obj[field] = name || o[field];
+  }
+  const customMoved = [];          // MOVED entries for levels moved on the admin page (drag, or a level's Topic)
+  let bankAlias = {};              // a built-in level moved elsewhere → where its questions are in js/questions
+  // The built-in lists as this file has them, taken before anything is added, hidden or moved.
+  const BUILT_IN = new WeakMap();
+  function builtIn(obj, key) {
+    let o = BUILT_IN.get(obj);
+    if (!o) BUILT_IN.set(obj, o = {});
+    if (!(key in o)) o[key] = (obj[key] || []).filter(x => !x.custom && !x.movedFrom);
+    return o[key];
+  }
+  // A built-in level moved to another topic gets an id no other level there has: "<old topic>_<level>".
+  const movedId = (key) => { const flat = key.split("|")[2], dot = flat.indexOf("."); return flat.slice(0, dot) + "_" + flat.slice(dot + 1); };
+  const lvlNo = (l) => { const m = /(\d+(?:\.\d+)?)/.exec((l && l.label) || ""); return m ? Number(m[1]) : 1e9; };
   function flatten(m) {
     m.levels = [];
     m.topics.forEach(t => (t.levels || []).forEach(l => {
       m.levels.push(Object.assign({}, l, { id: t.id + "." + l.id, levelNo: l.id, topicId: t.id, topicLabel: t.label, topicIcon: t.icon }));
     }));
   }
+  /* c = the admin page's tree (content.js) + its questions:
+       modules, groups, topics, levels   added ones (removed: ts = in the bin; a moved level lists old places in `was`)
+       names   { "m:|g:|t:|l:" + place: new name }      built-in ones renamed
+       hidden  { "m:|g:|t:|l:" + place: ts }             built-in ones removed (in the bin)
+       placed  { "<subject>|<module>|<topic>.<level>": { moduleId, topicId, label, was } }   built-in levels moved
+     Built-in places are always as this file has them. The child sees no empty added module, group or
+     topic; the admin page sees them all (allModules, allTopics, allGroups). */
   function applyCustom(c) {
     c = c || {};
-    const qs = c.questions || {};
-    SUBJECTS.forEach(s => {
-      s.modules = s.modules.filter(m => !m.custom);
-      s.topics = s.modules;
-      s.modules.forEach(m => {
-        m.topics = m.topics.filter(t => !t.custom);
-        if (m.groups) m.groups = m.groups.filter(g => !g.custom);
-        m.topics.forEach(t => { t.levels = (t.levels || []).filter(l => !l.custom); });
-      });
-    });
-    customBanks = {}; hiddenQ = {};
+    const qs = c.questions || {}, names = c.names || {}, hidden = c.hidden || {}, placed = c.placed || {};
+    customBanks = {}; hiddenQ = {}; bankAlias = {};
     Object.keys(bankMemo).forEach(k => { delete bankMemo[k]; });
     Object.keys(customRetired).forEach(k => { delete customRetired[k]; });
+    customMoved.forEach(k => { delete MOVED[k]; });
+    customMoved.length = 0;
+    // results saved at an old place follow the level to where it is now (STORE reads MOVED)
+    const follow = (from, to) => {
+      if (from === to || MOVED[from]) return;
+      const p = to.split("|");
+      MOVED[from] = [p[1], p[2]]; customMoved.push(from);
+    };
+    // 1. built-in modules, groups, topics and levels as this file has them, with their new names
+    SUBJECTS.forEach(s => {
+      s.modules = builtIn(s, "modules").slice();
+      s.modules.forEach(m => {
+        const mk = s.id + "|" + m.id;
+        m.groups = builtIn(m, "groups").slice();
+        m.topics = builtIn(m, "topics").slice();
+        rename(m, "label", names["m:" + mk]);
+        m.groups.forEach(g => rename(g, "label", names["g:" + mk + "|" + g.id]));
+        m.topics.forEach(t => {
+          t.levels = builtIn(t, "levels").slice();
+          rename(t, "label", names["t:" + mk + "|" + t.id]);
+          t.levels.forEach(l => {
+            rename(l, "label", "");             // its own "Level N" — a move renumbers it (placed)
+            rename(l, "desc", names["l:" + mk + "|" + t.id + "." + l.id]);
+            customRetired[mk + "|" + t.id + "." + l.id] = t.label + " · " + levelName(l) + " (removed)";   // used only once it's gone
+          });
+        });
+      });
+    });
+    // 2. built-in levels moved to another topic: taken out of their own topic (put in their new one below)
+    const toPlace = [];
+    Object.keys(placed).forEach(key => {
+      const p = placed[key], parts = key.split("|"), flat = parts[2] || "", dot = flat.indexOf(".");
+      const s = subject(parts[0]), m = s && byId(s.modules, parts[1]), t = m && byId(m.topics, flat.slice(0, dot)), l = t && byId(t.levels, flat.slice(dot + 1));
+      if (!l || !p || typeof p !== "object") return;
+      const home = p.moduleId === parts[1] && p.topicId === flat.slice(0, dot);
+      const now = home ? key : s.id + "|" + p.moduleId + "|" + p.topicId + "." + movedId(key);
+      (Array.isArray(p.was) ? p.was : []).concat([key]).forEach(w => follow(w, now));
+      if (home) { if (p.label) rename(l, "label", p.label); return; }
+      t.levels = t.levels.filter(x => x !== l);
+      toPlace.push({ key, p, l, s, now });
+    });
+    // 3. built-in ones removed on the admin page (a removed group takes its topics with it)
+    SUBJECTS.forEach(s => {
+      s.modules = s.modules.filter(m => !hidden["m:" + s.id + "|" + m.id]);
+      s.modules.forEach(m => {
+        const mk = s.id + "|" + m.id;
+        m.groups = m.groups.filter(g => !hidden["g:" + mk + "|" + g.id]);
+        m.topics = m.topics.filter(t => !hidden["t:" + mk + "|" + t.id] && !(t.group && hidden["g:" + mk + "|" + t.group]));
+        m.topics.forEach(t => { t.levels = t.levels.filter(l => !hidden["l:" + mk + "|" + t.id + "." + l.id]); });
+      });
+    });
+    // 4. added modules, groups and topics (empty ones too)
     const live = (x) => x && !x.removed;
     (c.modules || []).filter(live).forEach(x => {
       const s = subject(x.subjectId);
-      if (s && !byId(s.modules, x.id)) s.modules.push({ id: x.id, label: x.label, icon: x.icon || "📘", desc: x.desc || "", custom: true, topics: [], levels: [] });
+      if (s && !byId(s.modules, x.id)) s.modules.push({ id: x.id, label: x.label, icon: x.icon || "📘", desc: x.desc || "", custom: true, topics: [], groups: [], levels: [] });
     });
     (c.groups || []).filter(live).forEach(x => {
       const m = topic(x.subjectId, x.moduleId);
-      if (m && !byId(m.groups, x.id)) (m.groups = m.groups || []).push({ id: x.id, label: x.label, icon: x.icon || "📚", desc: x.desc || "", custom: true });
+      if (m && !byId(m.groups, x.id)) m.groups.push({ id: x.id, label: x.label, icon: x.icon || "📚", desc: x.desc || "", custom: true });
     });
     (c.topics || []).filter(live).forEach(x => {
       const m = topic(x.subjectId, x.moduleId);
-      if (m && !byId(m.topics, x.id)) m.topics.push({ id: x.id, label: x.label, icon: x.icon || "📘", desc: x.desc || "", group: x.group || undefined, custom: true, levels: [] });
+      if (!m || byId(m.topics, x.id) || (x.group && !byId(m.groups, x.group))) return;
+      m.topics.push({ id: x.id, label: x.label, icon: x.icon || "📘", desc: x.desc || "", group: x.group || undefined, custom: true, levels: [] });
     });
+    // 5. moved built-in levels into their new topic (hidden with it if that topic was removed)
+    toPlace.forEach(({ key, p, l, s, now }) => {
+      customRetired[now] = customRetired[key];
+      const t2 = moduleTopic(s.id, p.moduleId, p.topicId);          // (all topics still, empty ones too)
+      if (!t2 || hidden["l:" + key]) return;
+      const copy = Object.assign({}, l, { id: movedId(key), label: p.label || l.label, movedFrom: key });
+      Object.defineProperty(copy, "_src", { value: l });          // its original title (DATA.originalName)
+      t2.levels.push(copy);
+      bankAlias[now] = key;
+    });
+    // 6. added levels
     (c.levels || []).forEach(x => {
       const key = x.subjectId + "|" + x.moduleId + "|" + x.topicId + "." + x.id;
+      (Array.isArray(x.was) ? x.was : []).forEach(w => { if (w) follow(x.subjectId + "|" + w.moduleId + "|" + w.topicId + "." + x.id, key); });
       const t = moduleTopic(x.subjectId, x.moduleId, x.topicId);
       if (!live(x) || !t) {
         const tl = byId(c.topics, x.topicId);
@@ -575,16 +662,60 @@
       const h = hiddenQ[k] = {};
       (c.hiddenQ[k] || []).forEach(id => { h[id] = 1; });
     });
-    // An added topic with every level removed isn't shown (nor an added group or module left empty).
+    // 7. a topic with added or moved levels: in level-number order
+    SUBJECTS.forEach(s => s.modules.forEach(m => m.topics.forEach(t => {
+      if (t.levels.some(l => l.custom || l.movedFrom)) t.levels = t.levels.slice().sort((a, b) => lvlNo(a) - lvlNo(b));
+    })));
+    // 8. the admin page sees everything. The child doesn't see an empty topic, group or module — except
+    //    built-in ones that never had levels ("coming soon"); one emptied on the admin page is hidden.
+    const comingSoon = (t) => !t.custom && !builtIn(t, "levels").length;
     SUBJECTS.forEach(s => {
+      s.allModules = s.modules.slice();
       s.modules.forEach(m => {
-        m.topics = m.topics.filter(t => !t.custom || t.levels.length);
-        if (m.groups) m.groups = m.groups.filter(g => !g.custom || m.topics.some(t => t.group === g.id));
+        m.allTopics = m.topics.slice(); m.allGroups = m.groups.slice();
+        m.topics = m.topics.filter(t => t.levels.length || comingSoon(t));
+        m.groups = m.groups.filter(g => m.topics.some(t => t.group === g.id) || (!g.custom && !builtIn(m, "topics").some(t => t.group === g.id && !comingSoon(t))));
       });
-      s.modules = s.modules.filter(m => !m.custom || m.topics.length);
+      s.modules = s.modules.filter(m => m.topics.length || (!m.custom && !builtIn(m, "topics").some(t => !comingSoon(t))));
       s.topics = s.modules;
     });
-    SUBJECTS.forEach(s => s.modules.forEach(flatten));
+    SUBJECTS.forEach(s => s.allModules.forEach(flatten));
+  }
+  /* ---------- the admin page's view: empty added modules, groups and topics too ---------- */
+  function adminModules(subjectId) { const s = subject(subjectId); return s ? s.allModules || s.modules : []; }
+  function adminModule(subjectId, moduleId) { return byId(adminModules(subjectId), moduleId); }
+  function adminEntries(subjectId, moduleId) {
+    const m = adminModule(subjectId, moduleId), out = [];
+    if (!m) return out;
+    (m.allTopics || m.topics).forEach(t => {
+      if (!t.group) return out.push({ topic: t });
+      let e = out.filter(x => x.group && x.group.id === t.group)[0];
+      if (!e) out.push(e = { group: byId(m.allGroups || m.groups, t.group) || { id: t.group, label: tidyId(t.group) }, topics: [] });
+      e.topics.push(t);
+    });
+    (m.allGroups || m.groups || []).forEach(g => { if (!out.some(x => x.group && x.group.id === g.id)) out.push({ group: g, topics: [] }); });
+    return out;
+  }
+  function adminTopic(subjectId, moduleId, topicId) { const m = adminModule(subjectId, moduleId); return m ? byId(m.allTopics || m.topics, topicId) : null; }
+  function adminGroup(subjectId, moduleId, groupId) { const m = adminModule(subjectId, moduleId); return m ? byId(m.allGroups || m.groups, groupId) : null; }
+  // A built-in topic's own levels, wherever they are now: { id, key (their place in this file), label (their own) }.
+  function homeLevels(subjectId, moduleId, topicId) {
+    const s = subject(subjectId), m = s && byId(builtIn(s, "modules"), moduleId), t = m && byId(builtIn(m, "topics"), topicId);
+    return t ? builtIn(t, "levels").map(l => ({ id: l.id, key: subjectId + "|" + moduleId + "|" + topicId + "." + l.id, label: originalName(l, "label") })) : [];
+  }
+  function originalName(obj, field) { const o = obj && ORIGINAL.get(obj._src || obj); return o && field in o ? o[field] : obj ? obj[field] : ""; }
+  // A removed built-in module, group, topic or level ("t:maths|word_problems|add_subtract"), by name.
+  function builtInName(key) {
+    const kind = key.slice(0, 1), parts = key.slice(2).split("|"), s = subject(parts[0]);
+    const m = s && byId(builtIn(s, "modules"), parts[1]);
+    if (!m) return key;
+    if (kind === "m") return m.label;
+    if (kind === "g") { const g = byId(builtIn(m, "groups"), parts[2]); return m.label + " › " + (g ? g.label : tidyId(parts[2])); }
+    const flat = parts[2] || "", dot = kind === "l" ? flat.indexOf(".") : flat.length;
+    const t = byId(builtIn(m, "topics"), flat.slice(0, dot));
+    if (kind === "t") return m.label + " › " + (t ? t.label : tidyId(flat));
+    const l = t && byId(builtIn(t, "levels"), flat.slice(dot + 1));
+    return m.label + " › " + (t ? t.label : tidyId(flat.slice(0, dot))) + " › " + (l ? levelName(l) : tidyId(flat.slice(dot + 1)));
   }
   // School years a level belongs to (accepts years: [3, 4] or year: 3).
   function levelYears(lvl) {
@@ -642,6 +773,9 @@
   window.DATA = {
     DEFAULT_SESSION_SIZE, SCHOOL_YEARS, SUBJECTS, GAMES, RETIRED_GAMES, BADGES, MOVED, REPLAY_BONUS, QUEST_BONUS, NEW_DAYS, games, game, anyGame,
     subject, topic, level, moduleTopics, moduleTopic, moduleEntries, topicGroup, topicLevels, bank, rawBank, qKey, applyCustom, levelCount, topicCount,
-    levelYears, yearTopics, topicLabel, levelLabel, levelName, fullLabel, catLabel
+    levelYears, yearTopics, topicLabel, levelLabel, levelName, fullLabel, catLabel,
+    adminModules, adminModule, adminEntries, adminTopic, adminGroup, builtInName, homeLevels,
+    // a built-in name as it is in this file, before any ✏️ rename on the admin page
+    originalName,
   };
 })();

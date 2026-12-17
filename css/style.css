@@ -1213,3 +1213,35 @@ button.report-card{background:rgba(0,0,0,.18);border-style:dashed}
 .qa-prompt{width:100%;min-height:300px;padding:12px;border-radius:11px;background:rgba(0,0,0,.32);border:1px solid var(--border);color:var(--ink);font:13.5px/1.5 Consolas,Menlo,monospace;resize:vertical}
 .qa-drawn{background:#fff;border-radius:8px;padding:6px;margin:6px 0;display:inline-block}
 .qa-drawn svg{display:block;height:110px;width:auto;max-width:100%}
+/* Questions tab: rename (✏️), merge (🔀) */
+.qa-level-row{display:flex;gap:6px;align-items:stretch;margin-top:6px}
+.qa-level-row .qa-level{margin-top:0;flex:1;min-width:0}
+.qa-edit{flex-shrink:0;width:44px;border-radius:12px;background:rgba(0,0,0,.22);border:1px solid var(--border);font-size:16px;cursor:pointer}
+.qa-edit:hover{border-color:var(--gold)}
+.qa-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 2px;flex-shrink:0}
+.qa-topic-h > span:first-child{min-width:0}
+.qa-group-h{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.qa-group-h .link-btn{font-weight:700}
+.qa-form-modal{text-align:left}
+.qa-form-modal h2{text-align:center}
+.qa-form-modal .field{margin-bottom:10px}
+.qa-form-modal input,.qa-form-modal select{width:100%}
+.qa-form-modal p{margin:4px 0 8px}
+@media (max-width:480px){.qa-topic-h{flex-wrap:wrap}.qa-topic-h .qa-acts{width:100%;justify-content:flex-start;margin-left:-8px}}
+.also-right{font-weight:600;opacity:.85}
+/* admin → Questions → a subject: drag ⠿ to move, empty places to drop into, the bin */
+.qa-handle{flex-shrink:0;display:flex;align-items:center;justify-content:center;width:30px;border-radius:10px;color:var(--muted);font-size:18px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.qa-handle:hover{color:var(--gold);background:rgba(255,255,255,.05)}
+.qa-topic-name{display:flex;align-items:center;gap:4px;min-width:0}
+.qa-topic-name .qa-handle{width:26px;height:26px;font-size:16px}
+.qa-drop-hint{margin-top:6px;padding:12px;border:1.5px dashed var(--border);border-radius:12px;text-align:center;font-size:13px;color:var(--muted)}
+.qa-topic,.qa-group,.qa-mod-body{border-radius:12px;transition:background .12s,box-shadow .12s}
+.qa-drop-on{background:var(--accent-glow);box-shadow:0 0 0 2px var(--accent)}
+.qa-drop-on > .qa-drop-hint{border-color:var(--accent);color:var(--ink-strong)}
+.qa-dragged{opacity:.35}
+.qa-ghost{position:fixed;z-index:1000;pointer-events:none;margin:0;opacity:.92;transform:rotate(1.2deg);box-shadow:var(--shadow);background:var(--panel-solid);border-radius:12px}
+body.qa-dragging-now{user-select:none;-webkit-user-select:none;cursor:grabbing}
+body.qa-dragging-now *{cursor:grabbing !important}
+.qa-top-acts{justify-content:flex-end;margin:0 0 8px}
+.qa-mod-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 2px}
+@media (max-width:480px){.qa-mod-actions{justify-content:flex-start}.qa-group-h{flex-wrap:wrap}.qa-group-h .qa-acts{width:100%;justify-content:flex-start;margin-left:-8px}}

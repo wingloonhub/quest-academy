@@ -162,6 +162,49 @@
       ]
     },
     {
+      // Wing, 2026-12-17: "hear the voice in english, but have to type the bahasa word … nyanyi or menyanyi
+      // or bernyanyi .. also consider correct"
+      id: "translate", file: "hear-english-write-bahasa.docx", title: "Hear English, write Bahasa", style: "Subjective",
+      blurb: "The app says an English word; the child types it in Bahasa Melayu. More than one right answer (nyanyi, menyanyi, bernyanyi).",
+      note: "Add it in the app under Bahasa → Pemahaman & Kosa kata → New sub-topic of Kosa kata, e.g. “Dengar & Terjemah” — then each new file is the next level there.",
+      prompt: [
+        "Write [20] questions for a [9]-year-old learning Bahasa Melayu, on [TOPIC — e.g. action words, things at home, animals, food]. The app says an English word aloud, and the child types it in Bahasa Melayu.",
+        "",
+        "Use exactly this format for every question:",
+        "",
+        "1. Say in English: sing",
+        "Answer: nyanyi",
+        "Also accept: menyanyi / bernyanyi",
+        "",
+        "Rules:",
+        "- \"Say in English:\" is one English word, or a short phrase like \"brush your teeth\".",
+        "- \"Answer:\" is the Bahasa Melayu word. For an action word, use the root word (kata dasar).",
+        "- \"Also accept:\" lists every other Bahasa Melayu word that is also right, with \" / \" between: the same word with imbuhan (me-, ber-…), or another word that means the same. Leave the line out if there is none.",
+        "- Malaysian Bahasa Melayu spelling, not Indonesian. Words a [9]-year-old knows.",
+        "- Don't write the Bahasa Melayu word anywhere else.",
+        PLAIN
+      ].join("\n"),
+      rules: [
+        ["A question", ["1. Say in English: sing"], "The app says the English word aloud (🔊) and shows “Listen, then write it in Bahasa Melayu.”"],
+        ["The Bahasa answer", ["Answer: nyanyi"], "For an action word, the root word (kata dasar)."],
+        ["Other right answers", ["Also accept: menyanyi / bernyanyi"], "Every other word that counts as right, with \" / \" between. Capital letters don't matter."],
+        ["Choices instead of typing", ["A. nyanyi   B. tari   C. lari   D. baca", "Answer: A"], "Optional — the child picks the Bahasa word."],
+        ["The other way round", ["1. Say in Bahasa: nyanyi", "Answer: sing"], "Optional — hear Bahasa, write English."],
+      ],
+      examples: [
+        "1. Say in English: sing", "Answer: nyanyi", "Also accept: menyanyi / bernyanyi", "",
+        "2. Say in English: dance", "Answer: tari", "Also accept: menari", "",
+        "3. Say in English: run", "Answer: lari", "Also accept: berlari", "",
+        "4. Say in English: swim", "Answer: renang", "Also accept: berenang", "",
+        "5. Say in English: write", "Answer: tulis", "Also accept: menulis", "",
+        "6. Say in English: read", "Answer: baca", "Also accept: membaca", "",
+        "7. Say in English: cook", "Answer: masak", "Also accept: memasak", "",
+        "8. Say in English: jump", "Answer: lompat", "Also accept: melompat", "",
+        "9. Say in English: play", "Answer: main", "Also accept: bermain", "",
+        "10. Say in English: sleep", "Answer: tidur"
+      ]
+    },
+    {
       id: "order", file: "put-in-order.docx", title: "Put in order", style: "Objective",
       blurb: "Tap numbers, words or steps into the right order.",
       prompt: [

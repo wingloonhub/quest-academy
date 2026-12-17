@@ -2489,7 +2489,8 @@
       });
     };
     if (q.say) {
-      const lang = (subj && subj.voice) || "en-GB";
+      // sayLang: "Say in English:" on a Bahasa question (hear English, write Bahasa) — else the subject's voice
+      const lang = q.sayLang || (subj && subj.voice) || "en-GB";
       speak(q.say, lang);
       $("#sayBtn").onclick = () => { if (!speak(q.say, lang)) toast("This device can't read words aloud.", "bad"); };
     }
@@ -2799,6 +2800,9 @@
       else if (inlineBlank) corr = `❌ The correct answer is <b>${esc(right)}</b><div class="fixed">✔ ${fmt(qText).replace("___", () => "<u>" + esc(right) + "</u>")}</div>`;
       else if (exactCase && sameAnswer(typed, accepts, false)) corr = `❌ Right word — but it needs a capital letter: <b>${esc(right)}</b>`;
       else corr = `❌ The correct answer is <b>${esc(unitOf(right))}</b>`;
+      // other right words (e.g. nyanyi · menyanyi · bernyanyi): shown too, so the child learns them
+      const others = !numeric && !exactCase && kind !== "spell" ? accepts.slice(1) : [];
+      if (!ok && others.length) corr += ` <span class="also-right">(also right: ${others.map(esc).join(", ")})</span>`;
       finish(ok, unitOf(typed.trim()), unitOf(right), corr);
     }
     kb.querySelectorAll(".kb-key").forEach(b => { b.onclick = () => press(b.dataset.key); });
@@ -3878,9 +3882,9 @@
   // "Level 3" — one more than the topic's highest level so far (removed ones count, so numbers aren't reused)
   function nextLevelNo(tree, subjectId, moduleId, topicId) {
     if (!topicId) return 1;
-    const t = DATA.moduleTopic(subjectId, moduleId, topicId);
-    const labels = ((t && t.levels) || []).filter(l => !l.custom).map(l => l.label)
-      .concat(tree.levels.filter(x => x.subjectId === subjectId && x.moduleId === moduleId && x.topicId === topicId).map(x => x.label));
+    const t = DATA.adminTopic(subjectId, moduleId, topicId);
+    const labels = ((t && t.levels) || []).map(l => l.label)
+      .concat(tree.levels.filter(x => x.subjectId === subjectId && x.moduleId === moduleId && x.topicId === topicId && !x.removed).map(x => x.label));
     return labels.reduce((n, l) => Math.max(n, Number((/(\d+)/.exec(l || "") || [0, 0])[1])), 0) + 1;
   }
 
@@ -3888,7 +3892,7 @@
   function qCardHtml(q, n, opts) {
     const kind = kindOf(q), tags = [KIND_LABEL[kind] || kind];
     if (q.pic || q.picData || q.picRef) tags.push("🖼️ Picture");
-    if (q.say) tags.push("🔊 Reads aloud: " + q.say);
+    if (q.say) tags.push("🔊 Reads aloud" + (q.sayLang ? (/^ms/.test(q.sayLang) ? " in Bahasa" : " in English") : "") + ": " + q.say);
     if (q.clock) tags.push("🕐 Clock " + q.clock);
     if (q.bar || q.circle) tags.push("🍕 Fraction picture");
     const stored = typeof q.pic === "string" && q.pic.indexOf("pic:") === 0;
@@ -3945,8 +3949,8 @@
             ${t.prompt ? `<button class="btn ghost sm" data-qprompt="${esc(t.id)}" type="button">📋 ChatGPT</button>` : ""}
           </div>
         </div>`).join("")}</div>
-      <h3 class="section-h">🗑️ Remove questions</h3>
-      <p class="muted small" style="margin:-4px 0 10px">Open a subject, then a level, to see all its questions. Anything removed can be put back.</p>
+      <h3 class="section-h">🗂️ Organise</h3>
+      <p class="muted small" style="margin:-4px 0 10px">Open a subject to drag levels between topics, make new empty modules, groups and topics, rename anything, or remove it (the Bin puts it back). Open a level to see all its questions and remove any.</p>
       <div class="qa-subjects">${DATA.SUBJECTS.map(s => `<button class="qa-row" data-qsubj="${esc(s.id)}" type="button">
           <span class="subject-rep-art">${ART.subject(s.id)}</span>
           <span class="qa-row-main"><b>${esc(s.label)}</b><small>${plural(DATA.levelCount(s.id), "level")}${added(s.id) ? " · " + added(s.id) + " added here" : ""}</small></span>
@@ -3995,87 +3999,433 @@
   }
 
   /* ---------- a subject: its modules, topics and levels ---------- */
+  /* ---------- organise: ✏️ rename, ➕ new, ⠿ drag to move, 🗑️ remove, and the bin ---------- */
+  // A popup with fields. onOk() returns a Promise (the popup closes when it's done; an error stays
+  // in the popup), or false to keep it open.
+  function showForm(title, fieldsHtml, okLabel, onOk) {
+    document.body.insertAdjacentHTML("beforeend", `
+      <div class="overlay" id="fm"><div class="modal qa-form-modal">
+        <h2>${esc(title)}</h2>${fieldsHtml}
+        <div class="err" id="fmErr"></div>
+        <div class="row"><button class="btn ghost" id="fmNo" type="button">Cancel</button><button class="btn primary" id="fmYes" type="button">${esc(okLabel)}</button></div>
+      </div></div>`);
+    const close = () => { const o = $("#fm"); if (o) o.remove(); };
+    $("#fmNo").onclick = close;
+    $("#fmYes").onclick = () => {
+      $("#fmErr").textContent = "";
+      const r = onOk();
+      if (r === false) return;
+      $("#fmYes").disabled = true;
+      Promise.resolve(r).then(close, err => { $("#fmYes").disabled = false; $("#fmErr").textContent = saveError(err); });
+    };
+    $$("#fm input").forEach(i => { i.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#fmYes").click(); } }; });
+    const first = $("#fm input, #fm select");
+    if (first) { first.focus(); if (first.select) first.select(); }
+  }
+  // Every topic of a subject, empty ones too, as <option>s grouped by module ("module|topic"), leaving out `skip`.
+  function topicOptions(subjectId, selected, skip) {
+    return DATA.adminModules(subjectId).map(m => {
+      const opts = [];
+      DATA.adminEntries(subjectId, m.id).forEach(e => (e.topic ? [[e.topic, ""]] : e.topics.map(tp => [tp, e.group.label + " › "])).forEach(([tp, pre]) => {
+        const v = m.id + "|" + tp.id;
+        if (v !== skip) opts.push(`<option value="${esc(v)}"${v === selected ? " selected" : ""}>${esc(pre + tp.label)}</option>`);
+      }));
+      return opts.length ? `<optgroup label="${esc(m.label)}">${opts.join("")}</optgroup>` : "";
+    }).join("");
+  }
+  // ✏️ Rename a module, group of sub-topics, topic, or a level's title — built-in ones too.
+  // Added ones are renamed in place; built-in ones get a new name in tree.names (empty = the original).
+  function renameDialog(subjectId, kind, moduleId, id, done) {
+    const what = { module: "module", group: "group", topic: "topic", level: "level title" }[kind];
+    const obj = kind === "module" ? DATA.adminModule(subjectId, moduleId) : kind === "group" ? DATA.adminGroup(subjectId, moduleId, id)
+      : kind === "topic" ? DATA.adminTopic(subjectId, moduleId, id) : DATA.level(subjectId, moduleId, id);
+    if (!obj) return;
+    const field = kind === "level" ? "desc" : "label", now = obj[field] || "";
+    // a level comes back as a copy (DATA.level): its original title is on the topic's own level
+    const src = kind === "level" ? ((DATA.adminTopic(subjectId, moduleId, obj.topicId) || {}).levels || []).filter(x => x.id === obj.levelNo)[0] || obj : obj;
+    const orig = obj.custom ? "" : DATA.originalName(src, field) || "";
+    // a built-in level keeps its new name under its place in js/data.js, wherever it's moved to
+    const nameKey = kind === "level" ? "l:" + (obj.movedFrom || subjectId + "|" + moduleId + "|" + id)
+      : { module: "m:", group: "g:", topic: "t:" }[kind] + subjectId + "|" + moduleId + (kind === "module" ? "" : "|" + id);
+    const list = { module: "modules", group: "groups", topic: "topics", level: "levels" }[kind];
+    const isMe = (x) => kind === "level" ? x.id === obj.levelNo && x.topicId === obj.topicId && x.moduleId === moduleId
+      : kind === "module" ? x.id === moduleId && x.subjectId === subjectId : x.id === id && x.moduleId === moduleId;
+    showForm("✏️ Rename " + what, `<div class="field"><label for="fmName">${kind === "level" ? `Title — shown as “${esc(obj.label)}: …”` : "Name"}</label>
+        <input id="fmName" maxlength="${kind === "level" ? 80 : 60}" value="${esc(now)}" autocomplete="off"/></div>
+      ${orig && orig !== now ? `<p class="muted small">Built into the app as “${esc(orig)}”. Leave it empty to go back to that.</p>`
+        : !obj.custom ? `<p class="muted small">Built into the app — the new name shows everywhere, reports included.</p>` : ""}`, "Save", () => {
+      const name = tidyName($("#fmName").value).slice(0, kind === "level" ? 80 : 60);
+      if (!name && obj.custom) { $("#fmErr").textContent = "Please give it a name."; return false; }
+      if (name === now) return Promise.resolve();
+      return CONTENT.change(t => {
+        if (obj.custom) t[list].forEach(x => { if (isMe(x)) x[field] = name; });
+        else if (!name || name === orig) delete t.names[nameKey];
+        else t.names[nameKey] = name;
+      }).then(() => { toast("Renamed.", "good"); if (done) done(); });
+    });
+  }
+  // ➕ A new, empty module, group of sub-topics or topic. The child sees it once it has a level.
+  function newDialog(subjectId, kind, moduleId, groupId, done) {
+    const what = kind === "module" ? "module" : kind === "group" ? "group of sub-topics" : groupId ? "sub-topic" : "topic";
+    const icon0 = kind === "group" ? "📚" : "📘";
+    const m = moduleId ? DATA.adminModule(subjectId, moduleId) : null, g = groupId ? DATA.adminGroup(subjectId, moduleId, groupId) : null;
+    if (kind !== "module" && !m) return;
+    const where = kind === "module" ? DATA.subject(subjectId).label : m.label + (g ? " › " + g.label : "");
+    const ph = kind === "module" ? "e.g. Dengar & Terjemah" : kind === "group" ? "e.g. Kosa kata" : "e.g. Kata kerja";
+    showForm("➕ New " + what, `<div class="field qa-name"><label for="fmName">Name</label>
+        <div class="qa-name-row"><input id="fmName" maxlength="60" placeholder="${esc(ph)}" autocomplete="off"/>
+          <input id="fmIcon" class="qa-icon" maxlength="4" placeholder="${icon0}" aria-label="Icon (an emoji, optional)" autocomplete="off"/></div></div>
+      <p class="muted small">In ${esc(where)}. It starts empty: drag levels into it, or add one from Word. Your son sees it once it has a level.</p>`, "Add", () => {
+      const name = tidyName($("#fmName").value).slice(0, 60), icon = tidyName($("#fmIcon").value).slice(0, 4) || icon0;
+      if (!name) { $("#fmErr").textContent = "Please give it a name."; return false; }
+      const same = (x) => tidyName(x.label).toLowerCase() === name.toLowerCase();
+      const others = kind === "module" ? DATA.adminModules(subjectId) : kind === "group" ? (m.allGroups || m.groups || []) : (m.allTopics || m.topics || []);
+      if (others.some(same)) { $("#fmErr").textContent = `There's already one called “${name}” there.`; return false; }
+      const ts = Date.now(), id = newId(kind === "module" ? "m" : kind === "group" ? "g" : "t");
+      return CONTENT.change(t => {
+        if (kind === "module") t.modules.push({ id, subjectId, label: name, icon, ts });
+        else if (kind === "group") t.groups.push({ id, subjectId, moduleId, label: name, icon, ts });
+        else t.topics.push({ id, subjectId, moduleId, label: name, icon, group: groupId || "", ts });
+      }).then(() => {
+        qOpenModules[subjectId + "|" + (kind === "module" ? id : moduleId)] = true;
+        toast("Added “" + name + "”.", "good");
+        if (done) done();
+      });
+    });
+  }
+
+  // Where levels are. Every level in a topic is numbered Level 1, 2, 3… — built-in ones too (tree.placed
+  // keeps a built-in level's new topic and number; added ones keep theirs on themselves). Removed ones aren't counted.
+  const lvlNo = (label) => { const m = /(\d+(?:\.\d+)?)/.exec(label || ""); return m ? Number(m[1]) : 1e9; };
+  function topicMembers(t, subjectId, moduleId, topicId) {
+    const out = [];
+    DATA.homeLevels(subjectId, moduleId, topicId).forEach(h => {
+      const p = t.placed[h.key];
+      if (t.hidden["l:" + h.key] || (p && (p.moduleId !== moduleId || p.topicId !== topicId))) return;
+      out.push({ key: h.key, label: (p && p.label) || h.label, set: (label) => {
+        const q = t.placed[h.key];
+        if (label === h.label && !(q && q.was && q.was.length)) delete t.placed[h.key];
+        else t.placed[h.key] = Object.assign(q || { moduleId, topicId, was: [] }, { label });
+      } });
+    });
+    Object.keys(t.placed).forEach(k => {
+      const p = t.placed[k], parts = k.split("|"), flat = parts[2] || "";
+      const home = parts[1] === moduleId && flat.slice(0, flat.indexOf(".")) === topicId;
+      if (parts[0] !== subjectId || home || !p || p.moduleId !== moduleId || p.topicId !== topicId || t.hidden["l:" + k]) return;
+      out.push({ key: k, label: p.label || "", set: (label) => { p.label = label; } });
+    });
+    t.levels.forEach(x => {
+      if (x.subjectId !== subjectId || x.moduleId !== moduleId || x.topicId !== topicId || x.removed) return;
+      out.push({ key: "c:" + x.id, label: x.label, set: (label) => { x.label = label; } });
+    });
+    return out;
+  }
+  // Number a topic's levels 1, 2, 3… in the order they're in now; `last` (just moved in) goes at the end.
+  function renumber(t, subjectId, moduleId, topicId, last) {
+    topicMembers(t, subjectId, moduleId, topicId).map((x, i) => ({ x, i }))
+      .sort((a, b) => (a.x.key === last) - (b.x.key === last) || lvlNo(a.x.label) - lvlNo(b.x.label) || a.i - b.i)
+      .forEach((o, i) => { if (o.x.label !== "Level " + (i + 1)) o.x.set("Level " + (i + 1)); });
+  }
+  // Move one level (l = DATA.level) to the end of another topic. Its results follow it (`was` → DATA.MOVED),
+  // and so do its removed questions. Returns its new id in that module ("topic.level").
+  function moveLevelIn(t, subjectId, fromModule, l, toModule, toTopic) {
+    const fromTopic = l.topicId;
+    if (fromModule === toModule && fromTopic === toTopic) return l.id;
+    const from = subjectId + "|" + fromModule + "|" + l.id;
+    let to, last;
+    if (l.custom) {
+      const x = t.levels.filter(y => y.id === l.levelNo && y.subjectId === subjectId && y.moduleId === fromModule && y.topicId === fromTopic)[0];
+      if (!x) return null;
+      x.was = (Array.isArray(x.was) ? x.was : []).concat([{ moduleId: fromModule, topicId: fromTopic }]);
+      x.moduleId = toModule; x.topicId = toTopic;
+      to = subjectId + "|" + toModule + "|" + toTopic + "." + x.id; last = "c:" + x.id;
+    } else {
+      const key = l.movedFrom || from, parts = key.split("|"), flat = parts[2], dot = flat.indexOf(".");
+      const homeM = parts[1], homeT = flat.slice(0, dot), home = toModule === homeM && toTopic === homeT;
+      const p = t.placed[key] || { moduleId: homeM, topicId: homeT, was: [] };
+      p.was = (Array.isArray(p.was) ? p.was : []).filter(w => w !== from).concat([from]);
+      p.moduleId = toModule; p.topicId = toTopic; delete p.label;
+      t.placed[key] = p;
+      to = home ? key : subjectId + "|" + toModule + "|" + toTopic + "." + homeT + "_" + flat.slice(dot + 1);
+      last = key;
+    }
+    if (t.hiddenQ[from]) { t.hiddenQ[to] = t.hiddenQ[from]; delete t.hiddenQ[from]; }
+    renumber(t, subjectId, fromModule, fromTopic);
+    renumber(t, subjectId, toModule, toTopic, last);
+    return to.split("|")[2];
+  }
+  // Move a topic you added (with its levels) into another module, or into / out of a group of sub-topics.
+  function moveTopicIn(t, subjectId, fromModule, topicId, toModule, toGroup) {
+    const x = t.topics.filter(y => y.id === topicId && y.subjectId === subjectId && y.moduleId === fromModule)[0];
+    if (!x) return;
+    x.group = toGroup || "";
+    if (toModule === fromModule) return;
+    x.moduleId = toModule;
+    const carry = (from, to) => { if (t.hiddenQ[from]) { t.hiddenQ[to] = t.hiddenQ[from]; delete t.hiddenQ[from]; } };
+    t.levels.forEach(y => {
+      if (y.subjectId !== subjectId || y.moduleId !== fromModule || y.topicId !== topicId) return;
+      carry(subjectId + "|" + fromModule + "|" + topicId + "." + y.id, subjectId + "|" + toModule + "|" + topicId + "." + y.id);
+      y.was = (Array.isArray(y.was) ? y.was : []).concat([{ moduleId: fromModule, topicId }]);
+      y.moduleId = toModule;
+    });
+    Object.keys(t.placed).forEach(k => {
+      const p = t.placed[k];
+      if (k.split("|")[0] !== subjectId || !p || p.moduleId !== fromModule || p.topicId !== topicId) return;
+      const flat = k.split("|")[2], dot = flat.indexOf("."), mv = topicId + "." + flat.slice(0, dot) + "_" + flat.slice(dot + 1);
+      const from = subjectId + "|" + fromModule + "|" + mv;
+      carry(from, subjectId + "|" + toModule + "|" + mv);
+      p.was = (Array.isArray(p.was) ? p.was : []).filter(w => w !== from).concat([from]);
+      p.moduleId = toModule;
+    });
+  }
+  // 🗑️ Remove: added ones are marked removed (with everything inside, at the same time, so they come
+  // back together); built-in ones go in tree.hidden. Both wait in the bin.
+  function removeIn(t, subjectId, kind, moduleId, id, now) {
+    const mine = (x) => x.subjectId === subjectId && x.moduleId === moduleId;
+    const custom = (list, test) => { const x = t[list].filter(test)[0]; return x && !x.removed ? x : null; };
+    if (kind === "module") {
+      const x = custom("modules", y => y.subjectId === subjectId && y.id === moduleId);
+      if (!x) { t.hidden["m:" + subjectId + "|" + moduleId] = now; return; }
+      x.removed = now;
+      ["groups", "topics", "levels"].forEach(k => t[k].forEach(y => { if (mine(y) && !y.removed) y.removed = now; }));
+    } else if (kind === "group") {
+      const x = custom("groups", y => mine(y) && y.id === id);
+      if (!x) { t.hidden["g:" + subjectId + "|" + moduleId + "|" + id] = now; return; }
+      x.removed = now;
+      t.topics.forEach(y => {
+        if (!mine(y) || y.group !== id || y.removed) return;
+        y.removed = now;
+        t.levels.forEach(z => { if (mine(z) && z.topicId === y.id && !z.removed) z.removed = now; });
+      });
+    } else if (kind === "topic") {
+      const x = custom("topics", y => mine(y) && y.id === id);
+      if (!x) { t.hidden["t:" + subjectId + "|" + moduleId + "|" + id] = now; return; }
+      x.removed = now;
+      t.levels.forEach(z => { if (mine(z) && z.topicId === id && !z.removed) z.removed = now; });
+    } else {
+      const l = DATA.level(subjectId, moduleId, id);
+      if (!l) return;
+      if (!l.custom) { t.hidden["l:" + (l.movedFrom || subjectId + "|" + moduleId + "|" + id)] = now; return; }
+      t.levels.forEach(z => { if (mine(z) && z.id === l.levelNo && z.topicId === l.topicId) z.removed = now; });
+    }
+  }
+  function removeDialog(subjectId, kind, moduleId, id, done) {
+    const obj = kind === "module" ? DATA.adminModule(subjectId, moduleId) : kind === "group" ? DATA.adminGroup(subjectId, moduleId, id)
+      : kind === "topic" ? DATA.adminTopic(subjectId, moduleId, id) : DATA.level(subjectId, moduleId, id);
+    if (!obj) return;
+    const n = kind === "module" ? obj.levels.length : kind === "group" ? DATA.adminEntries(subjectId, moduleId).filter(e => e.group && e.group.id === id)
+      .reduce((a, e) => a + e.topics.reduce((b, tp) => b + DATA.topicLevels(subjectId, moduleId, tp.id).length, 0), 0)
+      : kind === "topic" ? DATA.topicLevels(subjectId, moduleId, id).length : 0;
+    const name = kind === "level" ? DATA.levelName(obj) : obj.label;
+    const inside = n === 1 ? " and its level" : n ? " and its " + plural(n, "level") : "";
+    showConfirm("Remove “" + name + "”?", `The ${kind}${inside} will be hidden from the app and wait in the Bin at the bottom of the subject's page, where ↩ puts ${n ? "them" : "it"} back. Results already done stay in History and the reports.`, "Remove", () => {
+      CONTENT.change(t => removeIn(t, subjectId, kind, moduleId, id, Date.now()))
+        .then(() => { toast("Removed — it's in the Bin.", "good"); if (done) done(); }, err => toast(saveError(err), "bad"));
+    });
+  }
+  // The bin: everything removed in this subject, newest first. Things removed together come back together.
+  function binItems(subjectId, tree) {
+    const out = [], sid = subjectId;
+    const together = (x, p) => !!(p && p.removed && p.removed === x.removed);
+    const modOf = (x) => tree.modules.filter(m => m.id === x.moduleId && m.subjectId === sid)[0];
+    const grpOf = (x) => x.group ? tree.groups.filter(g => g.id === x.group && g.moduleId === x.moduleId && g.subjectId === sid)[0] : null;
+    const topOf = (x) => tree.topics.filter(tp => tp.id === x.topicId && tp.moduleId === x.moduleId && tp.subjectId === sid)[0];
+    const modName = (mid) => { const m = DATA.adminModule(sid, mid) || modOf({ moduleId: mid }); return m ? m.label : ""; };
+    const levelsIn = (test, ts) => tree.levels.filter(l => l.subjectId === sid && l.removed === ts && test(l)).length;
+    const also = (n) => n ? " · with " + plural(n, "level") : "";
+    tree.modules.filter(x => x.subjectId === sid && x.removed).forEach(x =>
+      out.push({ ts: x.removed, what: "Module", name: x.label + also(levelsIn(l => l.moduleId === x.id, x.removed)), put: "cm|" + x.id }));
+    tree.groups.filter(x => x.subjectId === sid && x.removed && !together(x, modOf(x))).forEach(x =>
+      out.push({ ts: x.removed, what: "Group", name: modName(x.moduleId) + " › " + x.label, put: "cg|" + x.moduleId + "|" + x.id }));
+    tree.topics.filter(x => x.subjectId === sid && x.removed && !together(x, grpOf(x)) && !together(x, modOf(x))).forEach(x =>
+      out.push({ ts: x.removed, what: "Topic", name: modName(x.moduleId) + " › " + x.label + also(levelsIn(l => l.moduleId === x.moduleId && l.topicId === x.id, x.removed)), put: "ct|" + x.moduleId + "|" + x.id }));
+    tree.levels.filter(x => x.subjectId === sid && x.removed && !together(x, topOf(x)) && !together(x, modOf(x))).forEach(x =>
+      out.push({ ts: x.removed, what: "Level", name: DATA.levelLabel(sid, x.moduleId, x.topicId + "." + x.id).replace(/ \(removed\)$/, ""), put: "cl|" + x.moduleId + "|" + x.id }));
+    Object.keys(tree.hidden).filter(k => k.slice(2).split("|")[0] === sid).forEach(k =>
+      out.push({ ts: tree.hidden[k], what: { m: "Module", g: "Group", t: "Topic", l: "Level" }[k[0]] || "", name: DATA.builtInName(k), put: "b|" + k }));
+    return out.sort((a, b) => b.ts - a.ts);
+  }
+  // ↩ Put back from the bin — with whatever was removed at the same time, and what it sits in.
+  function putBackIn(t, subjectId, put) {
+    const p = put.split("|"), kind = p[0], sid = subjectId;
+    const back = (x, ts) => { if (x && (ts === undefined || x.removed === ts)) delete x.removed; };
+    const mod = (mid) => t.modules.filter(m => m.id === mid && m.subjectId === sid)[0];
+    if (kind === "b") {
+      const key = p.slice(1).join("|"), k = key[0], parts = key.slice(2).split("|");
+      delete t.hidden[key];
+      if (k !== "m") delete t.hidden["m:" + parts[0] + "|" + parts[1]];
+      if (k === "l") {
+        const flat = parts[2], tid = flat.slice(0, flat.indexOf(".")), pl = t.placed[key.slice(2)];
+        delete t.hidden["t:" + parts[0] + "|" + parts[1] + "|" + tid];
+        if (pl) renumber(t, sid, pl.moduleId, pl.topicId, key.slice(2)); else renumber(t, sid, parts[1], tid, key.slice(2));
+      }
+      return;
+    }
+    const mid = p[1];
+    if (kind === "cm") {
+      const m = mod(mid); if (!m) return;
+      const ts = m.removed; back(m);
+      ["groups", "topics", "levels"].forEach(k => t[k].forEach(x => { if (x.subjectId === sid && x.moduleId === mid) back(x, ts); }));
+      return;
+    }
+    const mine = (x) => x.subjectId === sid && x.moduleId === mid;
+    back(mod(mid));
+    if (kind === "cg") {
+      const g = t.groups.filter(x => mine(x) && x.id === p[2])[0]; if (!g) return;
+      const ts = g.removed; back(g);
+      t.topics.forEach(x => { if (mine(x) && x.group === g.id && x.removed === ts) { back(x); t.levels.forEach(l => { if (mine(l) && l.topicId === x.id) back(l, ts); }); } });
+    } else if (kind === "ct") {
+      const tp = t.topics.filter(x => mine(x) && x.id === p[2])[0]; if (!tp) return;
+      const ts = tp.removed; back(tp);
+      t.groups.forEach(g => { if (mine(g) && g.id === tp.group) back(g); });
+      t.levels.forEach(l => { if (mine(l) && l.topicId === tp.id) back(l, ts); });
+    } else if (kind === "cl") {
+      const l = t.levels.filter(x => mine(x) && x.id === p[2])[0]; if (!l) return;
+      back(l);
+      const tp = t.topics.filter(x => mine(x) && x.id === l.topicId)[0];
+      if (tp) { back(tp); t.groups.forEach(g => { if (mine(g) && g.id === tp.group) back(g); }); }
+      renumber(t, sid, mid, l.topicId, "c:" + l.id);
+    }
+  }
+
+  // ⠿ Drag with the mouse or a finger: a level onto a topic, or a topic you added onto a group or module.
+  // A closed module opens when something is held over it; the page scrolls near the top and bottom edges.
+  function wireDrag(onDrop) {
+    $$("[data-drag]").forEach(h => {
+      h.onpointerdown = (e) => {
+        if (e.button > 0) return;
+        e.preventDefault();
+        const [kind, mid, id] = h.dataset.drag.split("|");
+        const src = h.closest(kind === "level" ? ".qa-level-row" : ".qa-topic");
+        if (!src) return;
+        const r = src.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+        const ghost = src.cloneNode(true);
+        ghost.classList.add("qa-ghost"); ghost.style.width = r.width + "px";
+        document.body.appendChild(ghost); document.body.classList.add("qa-dragging-now");
+        src.classList.add("qa-dragged");
+        let target = null, y = e.clientY, raf = 0, openTimer = 0, openOn = null;
+        const place = (x, yy) => { ghost.style.left = (x - dx) + "px"; ghost.style.top = (yy - dy) + "px"; };
+        place(e.clientX, e.clientY);
+        const find = (x, yy) => {
+          const el = document.elementFromPoint(x, yy);
+          if (!el) return null;
+          const sum = el.closest("details.qa-module:not([open]) > summary");
+          if (sum !== openOn) {
+            clearTimeout(openTimer); openOn = sum;
+            if (sum) openTimer = setTimeout(() => { sum.parentNode.open = true; }, 450);
+          }
+          if (kind === "level") return el.closest("[data-drop-topic]");
+          const tp = el.closest(".qa-topic");
+          if (tp && (tp === src || src.contains(tp))) return null;
+          return el.closest("[data-drop-group]") || el.closest("[data-drop-mod]");
+        };
+        const move = (ev) => {
+          y = ev.clientY; place(ev.clientX, ev.clientY);
+          const tg = find(ev.clientX, ev.clientY);
+          if (tg !== target) { if (target) target.classList.remove("qa-drop-on"); target = tg; if (target) target.classList.add("qa-drop-on"); }
+        };
+        const scroll = () => {
+          const edge = 70, H = window.innerHeight;
+          if (y < edge) window.scrollBy(0, -Math.ceil((edge - y) / 5));
+          else if (y > H - edge) window.scrollBy(0, Math.ceil((y - (H - edge)) / 5));
+          raf = requestAnimationFrame(scroll);
+        };
+        raf = requestAnimationFrame(scroll);
+        const end = (cancel) => {
+          window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", stop); window.removeEventListener("keydown", escKey);
+          cancelAnimationFrame(raf); clearTimeout(openTimer);
+          ghost.remove(); document.body.classList.remove("qa-dragging-now"); src.classList.remove("qa-dragged");
+          const tg = target;
+          if (tg) tg.classList.remove("qa-drop-on");
+          if (!cancel && tg) onDrop(kind, mid, id, tg.dataset);
+        };
+        const up = () => end(false), stop = () => end(true), escKey = (ev) => { if (ev.key === "Escape") end(true); };
+        window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", stop); window.addEventListener("keydown", escKey);
+      };
+    });
+  }
+
   function renderQSubject(subjectId) {
     if (!adminUnlocked) return renderAdmin();
     current = null;
     const s = DATA.subject(subjectId), tree = CONTENT.tree();
+    const tag = (txt) => ` <span class="qa-tag">${esc(txt)}</span>`;
+    const handle = (what, mid, id, name) => `<span class="qa-handle" data-drag="${what}|${esc(mid)}|${esc(id)}" title="Drag to move" aria-label="Drag ${esc(name)} to move it">⠿</span>`;
+    const btn = (data, txt, title) => `<button class="link-btn" ${data} type="button"${title ? ` title="${esc(title)}"` : ""}>${txt}</button>`;
     const levelRow = (m, l) => {
       const raw = DATA.rawBank(subjectId, m.id, l.id) || [];
       const gone = (tree.hiddenQ[subjectId + "|" + m.id + "|" + l.id] || []).length;
-      return `<button class="qa-row qa-level" data-qlevel="${esc(m.id)}|${esc(l.id)}" type="button">
-          <span class="qa-row-main"><b>${esc(DATA.levelName(l))}</b><small>${plural(raw.length, "question")}${gone ? ` · <span class="bad-text">${gone} removed</span>` : ""}${l.custom ? " · added here" : ""}${STYLE_NAMES[l.style] ? " · " + esc(l.style) : ""}</small></span>
-          <span class="qa-go">›</span></button>`;
+      return `<div class="qa-level-row">${handle("level", m.id, l.id, DATA.levelName(l))}<button class="qa-row qa-level" data-qlevel="${esc(m.id)}|${esc(l.id)}" type="button">
+          <span class="qa-row-main"><b>${esc(DATA.levelName(l))}</b><small>${plural(raw.length, "question")}${gone ? ` · <span class="bad-text">${gone} removed</span>` : ""}${l.custom ? " · added here" : l.movedFrom ? " · moved here" : ""}${STYLE_NAMES[l.style] ? " · " + esc(l.style) : ""}</small></span>
+          <span class="qa-go">›</span></button>
+        <button class="qa-edit" data-qren="level|${esc(m.id)}|${esc(l.id)}" type="button" title="Rename this level" aria-label="Rename ${esc(DATA.levelName(l))}">✏️</button></div>`;
     };
     const topicBlock = (m, tp) => {
       const levels = DATA.topicLevels(subjectId, m.id, tp.id);
-      return `<div class="qa-topic"><div class="qa-topic-h"><span>${esc(tp.icon || "📘")} ${esc(tp.label)}${tp.custom ? ` <span class="qa-tag">added here</span>` : ""}</span>
-          ${tp.custom ? `<button class="link-btn" data-qdeltopic="${esc(m.id)}|${esc(tp.id)}" type="button">Remove topic</button>` : ""}</div>
-        ${levels.length ? levels.map(l => levelRow(m, l)).join("") : `<div class="muted small">No levels yet.</div>`}</div>`;
+      return `<div class="qa-topic" data-drop-topic="${esc(m.id)}|${esc(tp.id)}"><div class="qa-topic-h"><span class="qa-topic-name">${tp.custom ? handle("topic", m.id, tp.id, tp.label) : ""}<span>${esc(tp.icon || "📘")} ${esc(tp.label)}${tp.custom ? tag("added here") : ""}${levels.length ? "" : DATA.moduleTopic(subjectId, m.id, tp.id) ? tag("coming soon") : tag("empty · not shown yet")}</span></span>
+          <span class="qa-acts">${btn(`data-qren="topic|${esc(m.id)}|${esc(tp.id)}"`, "✏️ Rename")}${btn(`data-qdel="topic|${esc(m.id)}|${esc(tp.id)}"`, "🗑️ Remove")}</span></div>
+        ${levels.length ? levels.map(l => levelRow(m, l)).join("") : `<div class="qa-drop-hint">Drag levels here, or ➕ Add a level from Word.</div>`}</div>`;
     };
-    const modules = s.modules.map(m => {
-      const inner = DATA.moduleEntries(subjectId, m.id).map(e => e.topic ? topicBlock(m, e.topic)
-        : `<div class="qa-group"><div class="qa-group-h">${esc(e.group.icon || "📚")} ${esc(e.group.label)}${e.group.custom ? ` <span class="qa-tag">added here</span>` : ""}</div>${e.topics.map(tp => topicBlock(m, tp)).join("")}</div>`).join("");
+    const modules = DATA.adminModules(subjectId).map(m => {
+      const inner = DATA.adminEntries(subjectId, m.id).map(e => e.topic ? topicBlock(m, e.topic)
+        : `<div class="qa-group" data-drop-group="${esc(m.id)}|${esc(e.group.id)}"><div class="qa-group-h"><span>${esc(e.group.icon || "📚")} ${esc(e.group.label)}${e.group.custom ? tag("added here") : ""}${e.topics.length ? "" : tag("empty")}</span>
+            <span class="qa-acts">${btn(`data-qren="group|${esc(m.id)}|${esc(e.group.id)}"`, "✏️ Rename")}${btn(`data-qnew="topic|${esc(m.id)}|${esc(e.group.id)}"`, "➕ Sub-topic")}${btn(`data-qdel="group|${esc(m.id)}|${esc(e.group.id)}"`, "🗑️ Remove")}</span></div>
+            ${e.topics.map(tp => topicBlock(m, tp)).join("") || `<div class="qa-drop-hint">No sub-topics yet — ➕ Sub-topic, or drag a topic you added here.</div>`}</div>`).join("");
       return `<details class="qa-module" data-qmod="${esc(m.id)}"${qOpenModules[subjectId + "|" + m.id] ? " open" : ""}>
-          <summary><span>${esc(m.icon || "📘")} <b>${esc(m.label)}</b> <small class="muted">${plural(m.levels.length, "level")}</small>${m.custom ? ` <span class="qa-tag">added here</span>` : ""}</span></summary>
-          ${m.custom ? `<div class="qa-mod-actions"><button class="link-btn" data-qdelmod="${esc(m.id)}" type="button">Remove module</button></div>` : ""}
-          ${inner || `<div class="muted small">No topics yet.</div>`}
+          <summary data-drop-mod="${esc(m.id)}"><span>${esc(m.icon || "📘")} <b>${esc(m.label)}</b> <small class="muted">${plural(m.levels.length, "level")}</small>${m.custom ? tag("added here") : ""}${m.levels.length ? "" : DATA.topic(subjectId, m.id) ? tag("coming soon") : tag("not shown yet")}</span></summary>
+          <div class="qa-mod-body" data-drop-mod="${esc(m.id)}">
+            <div class="qa-mod-actions">${btn(`data-qren="module|${esc(m.id)}|"`, "✏️ Rename module")}${btn(`data-qnew="topic|${esc(m.id)}|"`, "➕ Topic")}${btn(`data-qnew="group|${esc(m.id)}|"`, "➕ Group")}${btn(`data-qdel="module|${esc(m.id)}|"`, "🗑️ Remove module")}</div>
+            ${inner || `<div class="qa-drop-hint">No topics yet — ➕ Topic.</div>`}
+          </div>
         </details>`;
     }).join("");
-    const removed = tree.levels.filter(l => l.subjectId === subjectId && l.removed);
+    const bin = binItems(subjectId, tree);
     show(`
       <div class="topbar"><span class="back" id="bk">← Questions</span><h2>📚 ${esc(s.label)}</h2></div>
       <div class="page narrow">
-        <div class="summary-box">Open a module, then tap a level to see its questions and remove any you don't want.</div>
+        <div class="summary-box"><b>⠿ Drag</b> a level onto another topic to move it (or a topic you added onto another module or group). <b>➕</b> makes an empty module, group or topic. <b>✏️</b> renames. <b>🗑️</b> removes — it waits in the Bin at the bottom to be put back. Results already done always move with a level. Tap a level to see its questions.</div>
+        <div class="row qa-top-acts"><button class="btn ghost sm" data-qnew="module||" type="button">➕ New module</button></div>
         <div class="qa-modules">${modules}</div>
-        ${removed.length ? `<h3 class="section-h">Removed levels</h3>
-          <p class="muted small" style="margin:-4px 0 10px">Hidden from the app. Results already done stay in History and the reports.</p>
-          ${removed.map(l => `<div class="qa-removed"><span>${esc(DATA.levelLabel(subjectId, l.moduleId, l.topicId + "." + l.id))}</span>
-            <button class="btn ghost sm" data-qrestore="${esc(l.id)}" type="button">↩ Put back</button></div>`).join("")}` : ""}
+        <h3 class="section-h">🗑️ Bin</h3>
+        ${bin.length ? `<p class="muted small" style="margin:-4px 0 10px">Hidden from the app. Results already done stay in History and the reports. ↩ puts it back where it was.</p>
+          ${bin.map(b => `<div class="qa-removed"><span><small class="muted">${esc(b.what)} · removed ${esc(REPORT.shortDate(b.ts))}</small><br/>${esc(b.name)}</span>
+            <button class="btn ghost sm" data-qput="${esc(b.put)}" type="button">↩ Put back</button></div>`).join("")}`
+          : `<p class="muted small" style="margin:-4px 0 10px">Empty. Anything you remove waits here, so you can put it back.</p>`}
       </div>`);
     $("#bk").onclick = backToQuestions;
     $$("details[data-qmod]").forEach(d => { d.ontoggle = () => { qOpenModules[subjectId + "|" + d.dataset.qmod] = d.open; }; });
     $$("[data-qlevel]").forEach(b => { b.onclick = () => { const p = b.dataset.qlevel.split("|"); renderQLevel(subjectId, p[0], p[1]); }; });
     const redraw = () => { const y = window.scrollY; renderQSubject(subjectId); window.scrollTo(0, y); };
-    $$("[data-qdeltopic]").forEach(b => {
-      b.onclick = () => {
-        const [mid, tid] = b.dataset.qdeltopic.split("|"), tp = DATA.moduleTopic(subjectId, mid, tid);
-        const n = DATA.topicLevels(subjectId, mid, tid).length;
-        showConfirm("Remove “" + tp.label + "”?", `The topic${n ? " and its " + plural(n, "level") : ""} will be hidden from the app. Results already done stay in History and the reports, and its levels can be put back later.`, "Remove", () => {
-          const now = Date.now();
-          CONTENT.change(t => {
-            t.topics.forEach(x => { if (x.id === tid) x.removed = now; });
-            t.levels.forEach(x => { if (x.topicId === tid && x.moduleId === mid && !x.removed) x.removed = now; });
-          }).then(() => { toast("Topic removed.", "good"); redraw(); }, err => toast(saveError(err), "bad"));
-        });
-      };
-    });
-    $$("[data-qdelmod]").forEach(b => {
-      b.onclick = () => {
-        const mid = b.dataset.qdelmod, m = DATA.topic(subjectId, mid);
-        showConfirm("Remove “" + m.label + "”?", `The module, its topics and its ${plural(m.levels.length, "level")} will be hidden from the app. Results already done stay in History and the reports, and its levels can be put back later.`, "Remove", () => {
-          const now = Date.now();
-          CONTENT.change(t => {
-            t.modules.forEach(x => { if (x.id === mid) x.removed = now; });
-            t.groups.forEach(x => { if (x.moduleId === mid && !x.removed) x.removed = now; });
-            t.topics.forEach(x => { if (x.moduleId === mid && !x.removed) x.removed = now; });
-            t.levels.forEach(x => { if (x.moduleId === mid && !x.removed) x.removed = now; });
-          }).then(() => { toast("Module removed.", "good"); redraw(); }, err => toast(saveError(err), "bad"));
-        });
-      };
-    });
-    $$("[data-qrestore]").forEach(b => {
+    $$("[data-qren]").forEach(b => { b.onclick = (e) => { e.preventDefault(); const p = b.dataset.qren.split("|"); renameDialog(subjectId, p[0], p[1], p[2], redraw); }; });
+    $$("[data-qnew]").forEach(b => { b.onclick = (e) => { e.preventDefault(); const p = b.dataset.qnew.split("|"); newDialog(subjectId, p[0], p[1] || null, p[2] || null, redraw); }; });
+    $$("[data-qdel]").forEach(b => { b.onclick = (e) => { e.preventDefault(); const p = b.dataset.qdel.split("|"); removeDialog(subjectId, p[0], p[1], p[2], redraw); }; });
+    $$("[data-qput]").forEach(b => {
       b.onclick = () => {
         b.disabled = true;
-        // putting a level back also puts back its topic (and the topic's group and module) if they were removed
-        CONTENT.change(t => {
-          const l = t.levels.filter(x => x.id === b.dataset.qrestore)[0];
-          if (!l) return;
-          delete l.removed;
-          const tp = t.topics.filter(x => x.id === l.topicId && x.moduleId === l.moduleId)[0];
-          if (tp) { delete tp.removed; t.groups.forEach(g => { if (g.id === tp.group && g.moduleId === l.moduleId) delete g.removed; }); }
-          t.modules.forEach(x => { if (x.id === l.moduleId) delete x.removed; });
-        }).then(() => { toast("Level put back.", "good"); redraw(); }, err => { b.disabled = false; toast(saveError(err), "bad"); });
+        CONTENT.change(t => putBackIn(t, subjectId, b.dataset.qput))
+          .then(() => { toast("Put back.", "good"); redraw(); }, err => { b.disabled = false; toast(saveError(err), "bad"); });
       };
+    });
+    wireDrag((kind, mid, id, to) => {
+      let done;
+      if (kind === "level") {
+        const [m2, t2] = to.dropTopic.split("|"), l = DATA.level(subjectId, mid, id);
+        if (!l || (m2 === mid && t2 === l.topicId)) return;
+        let flat = null;
+        done = CONTENT.change(t => { flat = moveLevelIn(t, subjectId, mid, l, m2, t2); }).then(() => {
+          const now = flat && DATA.level(subjectId, m2, flat);
+          toast(now ? "Moved — it's now " + now.topicLabel + " · " + now.label + "." : "Moved.", "good");
+        });
+      } else {
+        const [m2, g2] = to.dropGroup ? to.dropGroup.split("|") : [to.dropMod, ""];
+        const tp = DATA.adminTopic(subjectId, mid, id);
+        if (!tp || (m2 === mid && (tp.group || "") === (g2 || ""))) return;
+        qOpenModules[subjectId + "|" + m2] = true;
+        done = CONTENT.change(t => moveTopicIn(t, subjectId, mid, id, m2, g2)).then(() => toast("Moved “" + tp.label + "”.", "good"));
+      }
+      done.then(redraw, err => toast(saveError(err), "bad"));
     });
   }
 
@@ -4105,9 +4455,19 @@
       <div class="page narrow">
         <div class="summary-box"><b>${esc(DATA.fullLabel(subjectId, moduleId, levelId))}</b><br/>
           ${plural(raw.length, "question")}${hidden.length ? ` · <b class="bad">${hidden.length} removed</b>` : ""} · each test picks ${plural(size, "question")} at random${STYLE_NAMES[l.style] ? " · " + esc(STYLE_NAMES[l.style]) : ""}${l.custom ? ` · added here on ${esc(REPORT.shortDate(new Date(l.added + "T12:00:00").getTime()))}` : ""}</div>
+        ${!entry ? `<h3 class="section-h">Where it is</h3>
+          <div class="card wide admin-card">
+            <div class="field"><label for="qlTopic">Topic — pick another to move the level there</label><select id="qlTopic">${topicOptions(subjectId, moduleId + "|" + l.topicId, "")}</select></div>
+            <div class="err" id="qlErr"></div>
+            <div class="row" style="justify-content:space-between">
+              <button class="btn ghost sm" id="qlRemove" type="button">🗑️ Remove this level</button>
+              <button class="btn primary sm" id="qlSave" type="button">Move it</button>
+            </div>
+          </div>` : ""}
         ${entry ? `<h3 class="section-h">Level settings</h3>
           <div class="card wide admin-card">
             <div class="field"><label for="qlTitle">Title (shown as “${esc(l.label)}: …”)</label><input id="qlTitle" maxlength="80" value="${esc(entry.desc || "")}"/></div>
+            <div class="field"><label for="qlTopic">Topic — pick another to move the level there</label><select id="qlTopic">${topicOptions(subjectId, moduleId + "|" + l.topicId, "")}</select></div>
             <div class="field"><label for="qlSize">Questions in each test</label><input id="qlSize" type="number" inputmode="numeric" min="1" max="${Math.max(1, live.length)}" value="${esc(entry.sessionSize || 15)}"/></div>
             <div class="field"><label for="qlStyle">Type of assessment</label><select id="qlStyle">${Object.keys(STYLE_NAMES).map(k => `<option value="${k}"${(entry.style || styleOf(live)) === k ? " selected" : ""}>${esc(STYLE_NAMES[k])}</option>`).join("")}</select></div>
             <div class="err" id="qlErr"></div>
@@ -4138,22 +4498,25 @@
           err => { b.disabled = false; toast(saveError(err), "bad"); });
       };
     });
-    if (entry) {
-      $("#qlSave").onclick = () => {
-        const title = tidyName($("#qlTitle").value), size = Math.round(Number($("#qlSize").value)), style = $("#qlStyle").value;
-        if (!title) { $("#qlErr").textContent = "Please give the level a title."; return; }
-        if (!(size >= 1)) { $("#qlErr").textContent = "Questions in each test: 1 or more."; return; }
-        $("#qlSave").disabled = true;
-        CONTENT.change(t => { t.levels.forEach(x => { if (x.id === entry.id) { x.desc = title; x.sessionSize = size; x.style = style; } }); })
-          .then(() => { toast("Saved.", "good"); redraw(); }, err => { $("#qlSave").disabled = false; $("#qlErr").textContent = saveError(err); });
-      };
-      $("#qlRemove").onclick = () => {
-        showConfirm("Remove " + l.label + "?", "It will be hidden from the app. Results already done stay in History and the reports, and you can put it back from the subject's question list.", "Remove", () => {
-          CONTENT.change(t => { t.levels.forEach(x => { if (x.id === entry.id) x.removed = Date.now(); }); })
-            .then(() => { toast("Level removed.", "good"); renderQSubject(subjectId); }, err => toast(saveError(err), "bad"));
-        });
-      };
-    }
+    $("#qlSave").onclick = () => {
+      const title = entry ? tidyName($("#qlTitle").value) : "", size = entry ? Math.round(Number($("#qlSize").value)) : 0, style = entry ? $("#qlStyle").value : "";
+      if (entry && !title) { $("#qlErr").textContent = "Please give the level a title."; return; }
+      if (entry && !(size >= 1)) { $("#qlErr").textContent = "Questions in each test: 1 or more."; return; }
+      const [m2, t2] = $("#qlTopic").value.split("|"), moving = m2 !== moduleId || t2 !== l.topicId;
+      if (!entry && !moving) { $("#qlErr").textContent = "Pick another topic first."; return; }
+      $("#qlSave").disabled = true;
+      let flat = levelId;
+      CONTENT.change(t => {
+        if (entry) t.levels.forEach(x => { if (x.id === entry.id && x.moduleId === moduleId && x.topicId === l.topicId) { x.desc = title; x.sessionSize = size; x.style = style; } });
+        if (moving) flat = moveLevelIn(t, subjectId, moduleId, l, m2, t2) || levelId;
+      }).then(() => {
+        if (!moving) { toast("Saved.", "good"); return redraw(); }
+        const moved = DATA.level(subjectId, m2, flat);
+        toast(moved ? (entry ? "Saved — it's now " : "Moved — it's now ") + moved.topicLabel + " · " + moved.label + "." : "Saved.", "good");
+        if (moved) renderQLevel(subjectId, m2, flat); else renderQSubject(subjectId);
+      }, err => { $("#qlSave").disabled = false; $("#qlErr").textContent = saveError(err); });
+    };
+    $("#qlRemove").onclick = () => removeDialog(subjectId, "level", moduleId, levelId, () => renderQSubject(subjectId));
   }
 
   /* ---------- add a level, step 1: where it goes + the Word file ---------- */
@@ -4163,12 +4526,14 @@
     const f = qAdd.form;
     const s = DATA.subject(f.subjectId) || DATA.SUBJECTS[0];
     f.subjectId = s.id;
-    if (f.moduleId !== "__new" && !DATA.topic(s.id, f.moduleId)) f.moduleId = s.modules[0] ? s.modules[0].id : "__new";
-    const m = f.moduleId === "__new" ? null : DATA.topic(s.id, f.moduleId);
-    const entries = m ? DATA.moduleEntries(s.id, m.id) : [];
+    const mods = DATA.adminModules(s.id);
+    if (f.moduleId !== "__new" && !DATA.adminModule(s.id, f.moduleId)) f.moduleId = mods[0] ? mods[0].id : "__new";
+    const m = f.moduleId === "__new" ? null : DATA.adminModule(s.id, f.moduleId);
+    const entries = m ? DATA.adminEntries(s.id, m.id) : [];
     const groups = entries.filter(e => e.group).map(e => e.group);
     const wantsNew = f.topicId === "__new" || f.topicId === "__newsub";
-    if (!wantsNew && !(m && DATA.moduleTopic(s.id, m.id, f.topicId))) f.topicId = entries.length ? (entries[0].topic || entries[0].topics[0]).id : "__new";
+    const firstTopic = entries.map(e => e.topic || e.topics[0]).filter(Boolean)[0];
+    if (!wantsNew && !(m && DATA.adminTopic(s.id, m.id, f.topicId))) f.topicId = firstTopic ? firstTopic.id : "__new";
     if (f.topicId === "__newsub" && f.groupId !== "__new" && !groups.some(g => g.id === f.groupId)) f.groupId = groups[0] ? groups[0].id : "__new";
     const isNewTopic = f.topicId === "__new" || f.topicId === "__newsub";
     const n = nextLevelNo(CONTENT.tree(), s.id, m ? m.id : null, isNewTopic ? null : f.topicId);
@@ -4184,11 +4549,11 @@
         <div class="summary-box"><b>Step 1 of 2</b> — where the level goes, and its Word file: one of the Word templates on the Questions tab (worksheets laid out the same way work too).</div>
         <div class="card wide admin-card qa-form">
           <div class="field"><label for="qfSubj">Subject</label><select id="qfSubj">${DATA.SUBJECTS.map(x => opt(x.id, x.label, x.id === s.id)).join("")}</select></div>
-          <div class="field"><label for="qfMod">Module</label><select id="qfMod">${s.modules.map(x => opt(x.id, x.label, x.id === f.moduleId)).join("")}${opt("__new", "➕ New module…", f.moduleId === "__new")}</select></div>
+          <div class="field"><label for="qfMod">Module</label><select id="qfMod">${mods.map(x => opt(x.id, x.label, x.id === f.moduleId)).join("")}${opt("__new", "➕ New module…", f.moduleId === "__new")}</select></div>
           ${f.moduleId === "__new" ? nameField("qfModName", "New module's name", f.qfModName, "e.g. Measurement", "qfModIcon", f.qfModIcon) : ""}
           <div class="field"><label for="qfTopic">Topic</label><select id="qfTopic">
             ${entries.map(e => e.topic ? opt(e.topic.id, e.topic.label, e.topic.id === f.topicId)
-              : `<optgroup label="${esc(e.group.label)}">${e.topics.map(t => opt(t.id, e.group.label + " › " + t.label, t.id === f.topicId)).join("")}</optgroup>`).join("")}
+              : e.topics.length ? `<optgroup label="${esc(e.group.label)}">${e.topics.map(t => opt(t.id, e.group.label + " › " + t.label, t.id === f.topicId)).join("")}</optgroup>` : "").join("")}
             ${opt("__new", "➕ New topic…", f.topicId === "__new")}${opt("__newsub", "➕ New sub-topic…", f.topicId === "__newsub")}</select></div>
           ${f.topicId === "__newsub" ? `<div class="field"><label for="qfGroup">Sub-topic of</label><select id="qfGroup">${groups.map(g => opt(g.id, g.label, g.id === f.groupId)).join("")}${opt("__new", "➕ New group of sub-topics…", f.groupId === "__new")}</select>
               <small class="muted qa-help">A group is one card on the module page that opens its sub-topics — like Kosa kata → Anggota badan, Hari dalam seminggu.</small></div>
@@ -4214,19 +4579,19 @@
 
   function qAddProblems() {
     const f = qAdd.form, s = DATA.subject(f.subjectId), need = [];
-    const m = f.moduleId === "__new" ? null : DATA.topic(s.id, f.moduleId);
+    const m = f.moduleId === "__new" ? null : DATA.adminModule(s.id, f.moduleId);
     const same = (a, b) => tidyName(a).toLowerCase() === tidyName(b).toLowerCase();
     if (f.moduleId === "__new") {
       if (!tidyName(f.qfModName)) need.push("Please give the new module a name.");
-      else if (s.modules.some(x => same(x.label, f.qfModName))) need.push(`${s.label} already has a module called “${tidyName(f.qfModName)}” — choose it from the list instead.`);
+      else if (DATA.adminModules(s.id).some(x => same(x.label, f.qfModName))) need.push(`${s.label} already has a module called “${tidyName(f.qfModName)}” — choose it from the list instead.`);
     }
     if (f.topicId === "__newsub" && f.groupId === "__new") {
       if (!tidyName(f.qfGroupName)) need.push("Please give the group of sub-topics a name.");
-      else if (m && (m.groups || []).some(g => same(g.label, f.qfGroupName))) need.push(`There's already a group called “${tidyName(f.qfGroupName)}” — choose it from the list instead.`);
+      else if (m && (m.allGroups || m.groups || []).some(g => same(g.label, f.qfGroupName))) need.push(`There's already a group called “${tidyName(f.qfGroupName)}” — choose it from the list instead.`);
     }
     if (f.topicId === "__new" || f.topicId === "__newsub") {
       if (!tidyName(f.qfTopicName)) need.push("Please give the new " + (f.topicId === "__newsub" ? "sub-topic" : "topic") + " a name.");
-      else if (m && m.topics.some(t => same(t.label, f.qfTopicName))) need.push(`This module already has a topic called “${tidyName(f.qfTopicName)}” — choose it from the list instead.`);
+      else if (m && (m.allTopics || m.topics).some(t => same(t.label, f.qfTopicName))) need.push(`This module already has a topic called “${tidyName(f.qfTopicName)}” — choose it from the list instead.`);
     }
     if (!tidyName(f.qfTitle)) need.push("Please give the level a title, e.g. “3–4 digits with borrowing”.");
     if (!f.file) need.push("Please choose the Word file.");
@@ -4313,19 +4678,20 @@
     if (q.bar) o.bar = q.bar;
     if (q.circle) o.circle = q.circle;
     if (q.say) o.say = q.say;
+    if (q.say && q.sayLang) o.sayLang = q.sayLang;
     if (q.picRef) o.pic = preview ? q.picData : "pic:" + picIds[q.picRef];
     if (q.explain) o.explain = q.explain;
     if (q.cat) o.cat = q.cat;
     return o;
   }
   function placeText(f) {
-    const s = DATA.subject(f.subjectId), m = f.moduleId === "__new" ? null : DATA.topic(s.id, f.moduleId);
+    const s = DATA.subject(f.subjectId), m = f.moduleId === "__new" ? null : DATA.adminModule(s.id, f.moduleId);
     const parts = [s.label, m ? m.label : tidyName(f.qfModName) + " (new)"];
     if (f.topicId === "__newsub") {
-      const g = f.groupId === "__new" ? null : DATA.topicGroup(s.id, m.id, f.groupId);
+      const g = f.groupId === "__new" ? null : DATA.adminGroup(s.id, m.id, f.groupId);
       parts.push(g ? g.label : tidyName(f.qfGroupName) + " (new)", tidyName(f.qfTopicName) + " (new)");
     } else if (f.topicId === "__new") parts.push(tidyName(f.qfTopicName) + " (new)");
-    else { const t = DATA.moduleTopic(s.id, m.id, f.topicId); if (t.group) { const g = DATA.topicGroup(s.id, m.id, t.group); if (g) parts.push(g.label); } parts.push(t.label); }
+    else { const t = DATA.adminTopic(s.id, m.id, f.topicId); if (t.group) { const g = DATA.adminGroup(s.id, m.id, t.group); if (g) parts.push(g.label); } parts.push(t.label); }
     return parts.join(" › ");
   }
   function qAddLevelNo() {
