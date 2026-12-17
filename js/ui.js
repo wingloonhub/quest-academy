@@ -4068,6 +4068,51 @@
     });
   }
   // ➕ A new, empty module, group of sub-topics or topic. The child sees it once it has a level.
+  // ➕ Add questions, straight from the organiser: a Word file into a topic — as a new level, or more
+  // questions for a level added here. Then the usual check page, and back to the organiser.
+  function addQDialog(subjectId, moduleId, topicId, flatId) {
+    const m = DATA.adminModule(subjectId, moduleId), tp = DATA.adminTopic(subjectId, moduleId, topicId);
+    if (!m || !tp) return;
+    qOpenModules[subjectId + "|" + moduleId] = true;
+    const mine = DATA.topicLevels(subjectId, moduleId, topicId).filter(l => appendInfo(subjectId, moduleId, l.id));
+    const n = nextLevelNo(CONTENT.tree(), subjectId, moduleId, topicId), form = { subjectId, moduleId, topicId }, LT = DATA.LISTEN_TRANSLATE;
+    showForm("➕ Add questions", `
+      <p class="muted small" style="margin-top:0">Into <b>${esc(placeText(form))}</b>${LT.isHere(subjectId, moduleId) ? ` — only the <b>${esc(LT.template)}</b> template goes here` : ""}.</p>
+      ${mine.length ? `<div class="field"><label for="aqWhere">Add them to</label><select id="aqWhere">
+          <option value="">➕ A new level — Level ${n}</option>
+          ${mine.map(l => `<option value="${esc(l.id)}"${l.id === flatId ? " selected" : ""}>${esc(DATA.levelName(l))} (has ${plural((DATA.rawBank(subjectId, moduleId, l.id) || []).length, "question")})</option>`).join("")}
+        </select></div>` : ""}
+      <div class="field" id="aqTitleF"><label for="aqTitle">Level ${n} — its title</label><input id="aqTitle" maxlength="80" placeholder="e.g. Kata kerja 1" autocomplete="off"/>
+        <small class="muted qa-help">Shown as “Level ${n}: …”.</small></div>
+      <div class="field"><label for="aqFile">Word file (.docx)</label><input id="aqFile" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"/></div>`,
+      "Read the Word file →", () => {
+        const to = $("#aqWhere") ? $("#aqWhere").value : "", file = ($("#aqFile").files || [])[0] || null;
+        qAdd = to ? { from: "organiser", form: Object.assign({}, form, { qfTitle: "", file }), append: appendInfo(subjectId, moduleId, to) }
+                  : { from: "organiser", form: Object.assign({}, form, { qfTitle: $("#aqTitle").value, file }) };
+        readWordFile({ err: $("#fmErr"), btn: $("#fmYes"), fixed: true, done: () => { const o = $("#fm"); if (o) o.remove(); } });
+        return false;
+      });
+    const sync = () => { $("#aqTitleF").style.display = $("#aqWhere") && $("#aqWhere").value ? "none" : ""; };
+    if ($("#aqWhere")) $("#aqWhere").onchange = sync;
+    sync();
+  }
+  // What the check page needs to add more questions to a level added here (null for the app's own levels).
+  function appendInfo(subjectId, moduleId, flatId) {
+    const l = DATA.level(subjectId, moduleId, flatId);
+    if (!l || !l.custom) return null;
+    const entry = CONTENT.tree().levels.filter(x => x.id === l.levelNo && x.topicId === l.topicId && x.moduleId === moduleId)[0];
+    if (!entry) return null;
+    return { levelId: entry.id, flatId, label: l.label, desc: entry.desc || "", existing: (DATA.rawBank(subjectId, moduleId, flatId) || []).slice(),
+             size: entry.sessionSize || 15, style: entry.style || "" };
+  }
+  function backToOrganiser(subjectId, moduleId, topicId, msg) {
+    qOpenModules[subjectId + "|" + moduleId] = true;
+    renderQSubject(subjectId);
+    const el = document.querySelector(`[data-drop-topic="${moduleId}|${topicId}"]`);
+    if (el) el.scrollIntoView({ block: "center" });
+    if (msg) toast(msg, "good");
+  }
+
   function newDialog(subjectId, kind, moduleId, groupId, done) {
     const what = kind === "module" ? "module" : kind === "group" ? "group of sub-topics" : groupId ? "sub-topic" : "topic";
     const icon0 = kind === "group" ? "📚" : "📘";
@@ -4372,13 +4417,14 @@
       return `<div class="qa-level-row">${handle("level", m.id, l.id, DATA.levelName(l))}<button class="qa-row qa-level" data-qlevel="${esc(m.id)}|${esc(l.id)}" type="button">
           <span class="qa-row-main"><b>${esc(DATA.levelName(l))}</b><small>${plural(raw.length, "question")}${gone ? ` · <span class="bad-text">${gone} removed</span>` : ""}${l.custom ? " · added here" : l.movedFrom ? " · moved here" : ""}${STYLE_NAMES[l.style] ? " · " + esc(l.style) : ""}</small></span>
           <span class="qa-go">›</span></button>
+        ${l.custom ? `<button class="qa-edit" data-qaddq="${esc(m.id)}|${esc(l.topicId)}|${esc(l.id)}" type="button" title="Add more questions from Word" aria-label="Add more questions to ${esc(DATA.levelName(l))}">➕</button>` : ""}
         <button class="qa-edit" data-qren="level|${esc(m.id)}|${esc(l.id)}" type="button" title="Rename this level" aria-label="Rename ${esc(DATA.levelName(l))}">✏️</button></div>`;
     };
     const topicBlock = (m, tp) => {
       const levels = DATA.topicLevels(subjectId, m.id, tp.id);
       return `<div class="qa-topic" data-drop-topic="${esc(m.id)}|${esc(tp.id)}"><div class="qa-topic-h"><span class="qa-topic-name">${tp.custom ? handle("topic", m.id, tp.id, tp.label) : ""}<span>${esc(tp.icon || "📘")} ${esc(tp.label)}${tp.custom ? tag("added here") : ""}${levels.length ? "" : DATA.moduleTopic(subjectId, m.id, tp.id) ? tag("coming soon") : tag("empty · not shown yet")}</span></span>
-          <span class="qa-acts">${btn(`data-qren="topic|${esc(m.id)}|${esc(tp.id)}"`, "✏️ Rename")}${btn(`data-qdel="topic|${esc(m.id)}|${esc(tp.id)}"`, "🗑️ Remove")}</span></div>
-        ${levels.length ? levels.map(l => levelRow(m, l)).join("") : `<div class="qa-drop-hint">Drag levels here, or ➕ Add a level from Word.</div>`}</div>`;
+          <span class="qa-acts">${btn(`data-qaddq="${esc(m.id)}|${esc(tp.id)}|"`, "➕ Add questions")}${btn(`data-qren="topic|${esc(m.id)}|${esc(tp.id)}"`, "✏️ Rename")}${btn(`data-qdel="topic|${esc(m.id)}|${esc(tp.id)}"`, "🗑️ Remove")}</span></div>
+        ${levels.length ? levels.map(l => levelRow(m, l)).join("") : `<div class="qa-drop-hint">Drag levels here, or <button class="btn ghost sm" data-qaddq="${esc(m.id)}|${esc(tp.id)}|" type="button">➕ Add questions from Word</button></div>`}</div>`;
     };
     const modules = DATA.adminModules(subjectId).map(m => {
       const inner = DATA.adminEntries(subjectId, m.id).map(e => e.topic ? topicBlock(m, e.topic)
@@ -4397,7 +4443,7 @@
     show(`
       <div class="topbar"><span class="back" id="bk">← Questions</span><h2>📚 ${esc(s.label)}</h2></div>
       <div class="page narrow">
-        <div class="summary-box"><b>⠿ Drag</b> a level onto another topic to move it (or a topic you added onto another module or group). <b>➕</b> makes an empty module, group or topic. <b>✏️</b> renames. <b>🗑️</b> removes — it waits in the Bin at the bottom to be put back. Results already done always move with a level. Tap a level to see its questions.</div>
+        <div class="summary-box"><b>➕ Add questions</b> puts a Word file into a topic — a new level, or more questions for one. <b>⠿ Drag</b> a level onto another topic to move it (or a topic you added onto another module or group). <b>➕</b> makes an empty module, group or topic. <b>✏️</b> renames. <b>🗑️</b> removes — it waits in the Bin at the bottom to be put back. Results already done always move with a level. Tap a level to see its questions.</div>
         <div class="row qa-top-acts"><button class="btn ghost sm" data-qnew="module||" type="button">➕ New module</button></div>
         <div class="qa-modules">${modules}</div>
         <h3 class="section-h">🗑️ Bin</h3>
@@ -4411,6 +4457,7 @@
     $$("[data-qlevel]").forEach(b => { b.onclick = () => { const p = b.dataset.qlevel.split("|"); renderQLevel(subjectId, p[0], p[1]); }; });
     const redraw = () => { const y = window.scrollY; renderQSubject(subjectId); window.scrollTo(0, y); };
     $$("[data-qren]").forEach(b => { b.onclick = (e) => { e.preventDefault(); const p = b.dataset.qren.split("|"); renameDialog(subjectId, p[0], p[1], p[2], redraw); }; });
+    $$("[data-qaddq]").forEach(b => { b.onclick = (e) => { e.preventDefault(); const p = b.dataset.qaddq.split("|"); addQDialog(subjectId, p[0], p[1], p[2] || ""); }; });
     $$("[data-qnew]").forEach(b => { b.onclick = (e) => { e.preventDefault(); const p = b.dataset.qnew.split("|"); newDialog(subjectId, p[0], p[1] || null, p[2] || null, redraw); }; });
     $$("[data-qdel]").forEach(b => { b.onclick = (e) => { e.preventDefault(); const p = b.dataset.qdel.split("|"); removeDialog(subjectId, p[0], p[1], p[2], redraw); }; });
     $$("[data-qput]").forEach(b => {
@@ -4492,6 +4539,13 @@
               <button class="btn primary sm" id="qlSave" type="button">Save changes</button>
             </div>
           </div>` : ""}
+        ${entry ? `<h3 class="section-h">➕ Add more questions</h3>
+          <div class="card wide admin-card">
+            <p class="muted small" style="margin-top:0">Upload another Word file in the same template — as many questions as you like. They join this level (ones already here are left out), and each test still picks ${plural(size, "question")} at random from all of them.</p>
+            <div class="field"><label for="qfFile">Word file (.docx)</label><input id="qfFile" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"/></div>
+            <div class="err" id="qfErr" role="alert"></div>
+            <div class="row" style="justify-content:flex-end"><button class="btn primary sm" id="qfRead" type="button">Read the Word file →</button></div>
+          </div>` : ""}
         <h3 class="section-h">Questions</h3>
         <div class="qa-list">${cards || `<div class="muted">This level has no questions.</div>`}</div>
       </div>`);
@@ -4535,6 +4589,15 @@
       }, err => { $("#qlSave").disabled = false; $("#qlErr").textContent = saveError(err); });
     };
     $("#qlRemove").onclick = () => removeDialog(subjectId, "level", moduleId, levelId, () => renderQSubject(subjectId));
+    if (entry) {
+      let picked = null;
+      $("#qfFile").onchange = (e) => { picked = (e.target.files && e.target.files[0]) || picked; };
+      $("#qfRead").onclick = () => {
+        if (!picked) { $("#qfErr").textContent = "Please choose the Word file."; return; }
+        qAdd = { form: { subjectId, moduleId, topicId: l.topicId, qfTitle: "", file: picked }, append: appendInfo(subjectId, moduleId, levelId) };
+        readWordFile({ err: $("#qfErr"), btn: $("#qfRead"), fixed: true });
+      };
+    }
   }
 
   /* ---------- add a level, step 1: where it goes + the Word file ---------- */
@@ -4593,7 +4656,7 @@
     $("#qfTopic").onchange = (e) => { f.topicId = e.target.value; renderQAdd(); };
     if ($("#qfGroup")) $("#qfGroup").onchange = (e) => { f.groupId = e.target.value; renderQAdd(); };
     $("#qfFile").onchange = (e) => { f.file = e.target.files && e.target.files[0] || f.file; };
-    $("#qfRead").onclick = readWordFile;
+    $("#qfRead").onclick = () => readWordFile();
   }
 
   function qAddProblems() {
@@ -4612,7 +4675,12 @@
       if (!tidyName(f.qfTopicName)) need.push("Please give the new " + (f.topicId === "__newsub" ? "sub-topic" : "topic") + " a name.");
       else if (m && (m.allTopics || m.topics).some(t => same(t.label, f.qfTopicName))) need.push(`This module already has a topic called “${tidyName(f.qfTopicName)}” — choose it from the list instead.`);
     }
-    if (!tidyName(f.qfTitle)) need.push("Please give the level a title, e.g. “3–4 digits with borrowing”.");
+    if (!qAdd.append) {
+      const t0 = tidyName(f.qfTitle), t1 = t0.replace(/^level\s*\d+(\.\d+)?\s*[:\-–—.]?\s*/i, "");
+      if (!t0) need.push("Please give the level a title, e.g. “3–4 digits with borrowing”.");
+      else if (!t1) need.push(`Just the title, please — the app puts “Level ${qAddLevelNo()}:” in front by itself (e.g. Level ${qAddLevelNo()}: Kata kerja).`);
+      else f.qfTitle = t1;
+    }
     if (!f.file) need.push("Please choose the Word file.");
     else if (!/\.docx$/i.test(f.file.name)) need.push("Please choose a Word file ending in .docx (in Word: File → Save As → Word Document).");
     return need;
@@ -4646,10 +4714,11 @@
     });
   }
 
-  async function readWordFile() {
-    const err = $("#qfErr"), need = qAddProblems();
+  async function readWordFile(ui) {
+    ui = ui || { err: $("#qfErr"), btn: $("#qfRead") };
+    const err = ui.err, need = qAddProblems();
     if (need.length) { err.textContent = need[0]; return; }
-    const btn = $("#qfRead");
+    const btn = ui.btn, label0 = btn.textContent;
     btn.disabled = true; btn.textContent = "Reading…"; err.textContent = "";
     try {
       await loadScript("js/docx-import.js");
@@ -4657,7 +4726,7 @@
       const parsed = DOCX_IMPORT.parse(doc.lines);
       if (!parsed.questions.length) throw new Error("No questions were found. Each question needs its number at the start, like “1.” — see the Word template.");
       const LT = DATA.LISTEN_TRANSLATE, here = LT.isHere(qAdd.form.subjectId, qAdd.form.moduleId);
-      if (!here && parsed.questions.some(LT.isQuestion)) throw new Error("This is a " + LT.template + " file (it has “Say in English:” lines). It can only go in " + LT.name + " — choose that module above.");
+      if (!here && parsed.questions.some(LT.isQuestion)) throw new Error("This is a " + LT.template + " file (it has “Say in English:” lines). It can only go in " + LT.name + (ui.fixed ? "." : " — choose that module above."));
       if (here) {
         if (!parsed.questions.some(LT.isQuestion)) throw new Error("🎧 Dengar & Terjemah only takes the " + LT.template + " template — every question needs a “Say in English:” line. Download that template on the Questions tab.");
         parsed.questions.forEach(q => { if (!LT.isQuestion(q)) q.problems.push("No “Say in English:” line — Dengar & Terjemah only takes " + LT.template + " questions."); });
@@ -4668,14 +4737,21 @@
         if (q.picRef) { if (pics[q.picRef]) q.picData = pics[q.picRef]; else q.problems.push("Its picture can't be shown here — in Word, save pictures as PNG or JPG."); }
         q.include = !q.problems.length;
       });
+      const ap = qAdd.append;
+      if (ap) {
+        const have = new Set(ap.existing.map(sameKey));
+        parsed.questions.forEach(q => { if (q.include && have.has(sameKey(toAppQuestion(q, "x", true)))) { q.problems.push("Already in this level — same question and answer."); q.include = false; } });
+      }
       qAdd.parsed = parsed; qAdd.pics = pics; qAdd.filter = "all";
       const inc = parsed.questions.filter(q => q.include).map(q => toAppQuestion(q, "x", true));
-      qAdd.size = Math.min(15, inc.length ? uniqueCount(inc) : 15);
-      qAdd.style = inc.length ? styleOf(inc) : "objective";
+      const pool = (ap ? ap.existing : []).concat(inc);
+      qAdd.size = ap ? Math.min(ap.size, Math.max(1, uniqueCount(pool))) : Math.min(15, inc.length ? uniqueCount(inc) : 15);
+      qAdd.style = ap && ap.style ? ap.style : pool.length ? styleOf(pool) : "objective";
+      if (ui.done) ui.done();
       window.scrollTo(0, 0);
       renderQCheck();
     } catch (e) {
-      btn.disabled = false; btn.textContent = "Read the Word file →";
+      btn.disabled = false; btn.textContent = label0;
       err.textContent = (e && e.message) || "Couldn't read that file.";
     }
   }
@@ -4731,10 +4807,11 @@
     current = null;
     const f = qAdd.form, P = qAdd.parsed, qs = P.questions;
     const inc = qs.filter(q => q.include), app = inc.map(q => toAppQuestion(q, "x", true));
-    const uniq = app.length ? uniqueCount(app) : 0;
+    const ap = qAdd.append, pool = (ap ? ap.existing : []).concat(app);    // adding to a level: its questions + these
+    const uniq = pool.length ? uniqueCount(pool) : 0;
     const bad = qs.filter(q => q.problems.length), warn = qs.filter(q => q.checks.length && !q.problems.length);
-    const actual = app.length ? styleOf(app) : qAdd.style;
-    const n = qAddLevelNo();
+    const actual = pool.length ? styleOf(pool) : qAdd.style;
+    const n = ap ? 0 : qAddLevelNo();
     const shown = qAdd.filter === "bad" ? bad : qAdd.filter === "warn" ? warn : qs;
     const cards = shown.map(q => {
       const i = qs.indexOf(q);
@@ -4747,12 +4824,13 @@
     }).join("");
     const chip = (key, label, count) => `<button class="qa-chip${qAdd.filter === key ? " on" : ""}" data-qfilter="${key}" type="button">${esc(label)}${count != null ? ` (${count})` : ""}</button>`;
     show(`
-      <div class="topbar"><span class="back" id="bk">← Step 1</span><h2>✓ Check the questions</h2></div>
+      <div class="topbar"><span class="back" id="bk">${qAdd.from ? "← " + esc(DATA.subject(f.subjectId).label) : ap ? "← Level" : "← Step 1"}</span><h2>✓ Check the questions</h2></div>
       <div class="page narrow">
-        <div class="summary-box"><b>Step 2 of 2 — Level ${n}: ${esc(tidyName(f.qfTitle))}</b><br/>${esc(placeText(f))}</div>
+        <div class="summary-box">${ap ? `<b>Adding questions to ${esc(ap.label)}${ap.desc ? ": " + esc(ap.desc) : ""}</b>` : `<b>${qAdd.from ? "New level — " : "Step 2 of 2 — "}Level ${n}: ${esc(tidyName(f.qfTitle))}</b>`}<br/>${esc(placeText(f))}</div>
         <div class="qa-stats">
           <span class="qa-stat"><b>${qs.length}</b> found</span>
           <span class="qa-stat good"><b>${inc.length}</b> to add</span>
+          ${ap ? `<span class="qa-stat"><b>${ap.existing.length}</b> already in the level</span>` : ""}
           ${bad.length ? `<span class="qa-stat bad"><b>${bad.length}</b> with problems — left out</span>` : ""}
           ${warn.length ? `<span class="qa-stat warn"><b>${warn.length}</b> to check</span>` : ""}
           ${inc.some(q => q.picRef) ? `<span class="qa-stat">🖼️ ${inc.filter(q => q.picRef).length} with pictures</span>` : ""}
@@ -4762,9 +4840,9 @@
         ${P.notes.length ? `<div class="qa-notes">${P.notes.map(x => `<div>⚠️ ${esc(x)}</div>`).join("")}</div>` : ""}
         <div class="card wide admin-card">
           <div class="field"><label for="qcSize">Questions in each test</label><input id="qcSize" type="number" inputmode="numeric" min="1" max="${Math.max(1, uniq)}" value="${esc(qAdd.size)}"/>
-            <small class="muted qa-help">Picked at random from the ${plural(inc.length, "question")}${uniq < inc.length ? ` (${uniq} different — repeats and look-alikes never share a test)` : ""}, never the same one twice.</small></div>
+            <small class="muted qa-help">Picked at random from ${ap ? "all " : "the "}${plural(pool.length, "question")}${ap ? ` (${ap.existing.length} already in the level + ${inc.length} new)` : ""}${uniq < pool.length ? ` (${uniq} different — repeats and look-alikes never share a test)` : ""}, never the same one twice.</small></div>
           <div class="field"><label for="qcStyle">Type of assessment</label><select id="qcStyle">${Object.keys(STYLE_NAMES).map(k => `<option value="${k}"${qAdd.style === k ? " selected" : ""}>${esc(STYLE_NAMES[k])}</option>`).join("")}</select>
-            ${app.length && qAdd.style !== actual ? `<small class="bad-text qa-help">The questions being added are ${esc(STYLE_NAMES[actual].split(" — ")[0].toLowerCase())}: ${esc(STYLE_NAMES[actual].split(" — ")[1])}.</small>` : ""}</div>
+            ${pool.length && qAdd.style !== actual ? `<small class="bad-text qa-help">The questions ${ap ? "in the level" : "being added"} are ${esc(STYLE_NAMES[actual].split(" — ")[0].toLowerCase())}: ${esc(STYLE_NAMES[actual].split(" — ")[1])}.</small>` : ""}</div>
         </div>
         ${P.skipped.length ? `<details class="qa-skipped"><summary>Lines the app didn't use (${P.skipped.length})</summary>
           <p class="muted small">Titles and instructions belong here. If a question, a choice or an answer is in this list, check how it's written in the Word file.</p>
@@ -4774,7 +4852,7 @@
         <div class="qa-list">${cards || `<div class="muted">Nothing here.</div>`}</div>
         <div class="qa-actions">
           <button class="btn ghost" id="qcTry" type="button"${inc.length ? "" : " disabled"}>▶ Try it</button>
-          <button class="btn primary" id="qcAdd" type="button"${inc.length ? "" : " disabled"}>✓ Add the level (${plural(inc.length, "question")})</button>
+          <button class="btn primary" id="qcAdd" type="button"${inc.length ? "" : " disabled"}>${ap ? `✓ Add ${plural(inc.length, "question")} to ${esc(ap.label)}` : `✓ Add the level (${plural(inc.length, "question")})`}</button>
         </div>
       </div>`);
     const keepSettings = () => {
@@ -4783,7 +4861,7 @@
       qAdd.style = $("#qcStyle").value;
     };
     const redraw = () => { keepSettings(); const y = window.scrollY; renderQCheck(); window.scrollTo(0, y); };
-    $("#bk").onclick = () => { keepSettings(); renderQAdd(); };
+    $("#bk").onclick = () => { keepSettings(); if (qAdd.from) { qAdd = null; backToOrganiser(f.subjectId, f.moduleId, f.topicId); } else if (ap) { const a = ap; qAdd = null; renderQLevel(f.subjectId, f.moduleId, a.flatId); } else renderQAdd(); };
     $("#qcStyle").onchange = redraw;
     $$("[data-qinc]").forEach(c => { c.onchange = () => { qs[Number(c.dataset.qinc)].include = c.checked; redraw(); }; });
     $$("[data-qfilter]").forEach(b => { b.onclick = () => { qAdd.filter = b.dataset.qfilter; redraw(); }; });
@@ -4793,11 +4871,12 @@
 
   // A practice run of the level being added: a real test on screen, but nothing is saved.
   function tryQAdd() {
-    const f = qAdd.form, app = qAdd.parsed.questions.filter(q => q.include).map((q, i) => toAppQuestion(q, "try" + i, true));
+    const f = qAdd.form, ap = qAdd.append;
+    const app = (ap ? ap.existing : []).concat(qAdd.parsed.questions.filter(q => q.include).map((q, i) => toAppQuestion(q, "try" + i, true)));
     if (!app.length) return;
     let questions = sampleBalanced(app, Math.min(qAdd.size, uniqueCount(app)));
     if (app.some(q => q.spelling) && app.some(q => !q.spelling)) questions = questions.filter(q => q.spelling).concat(questions.filter(q => !q.spelling));
-    exam = { preview: true, title: "Level " + qAddLevelNo() + ": " + tidyName(f.qfTitle), lvlDef: { hideCat: true },
+    exam = { preview: true, title: ap ? ap.label + (ap.desc ? ": " + ap.desc : "") : "Level " + qAddLevelNo() + ": " + tidyName(f.qfTitle), lvlDef: { hideCat: true },
              subjectId: f.subjectId, topicId: "_try", levelId: "_try", questions, idx: 0, answers: [], byCat: {}, maxPts: null,
              startTs: Date.now(), onExit: () => { window.scrollTo(0, 0); renderQCheck(); } };
     renderQuestion();
@@ -4819,6 +4898,7 @@
 
   // Add it: the pictures first, then the questions, then the level — so the level never points at anything missing.
   async function publishQAdd() {
+    if (qAdd.append) return publishQAppend();
     const f = qAdd.form, P = qAdd.parsed, inc = P.questions.filter(q => q.include);
     if (!inc.length) return;
     const btn = $("#qcAdd"), tryBtn = $("#qcTry"), label0 = btn.textContent;
@@ -4843,16 +4923,66 @@
       const groupId = f.topicId === "__newsub" ? (f.groupId === "__new" ? newId("g") : f.groupId) : "";
       const topicId = f.topicId === "__new" || f.topicId === "__newsub" ? newId("t") : f.topicId;
       const icon = (v, d) => tidyName(v).slice(0, 4) || d;
+      let label = "";
       await CONTENT.change(t => {
         if (f.moduleId === "__new") t.modules.push({ id: moduleId, subjectId: s.id, label: tidyName(f.qfModName), icon: icon(f.qfModIcon, "📘"), ts });
         if (f.topicId === "__newsub" && f.groupId === "__new") t.groups.push({ id: groupId, subjectId: s.id, moduleId, label: tidyName(f.qfGroupName), icon: icon(f.qfGroupIcon, "📚"), ts });
         if (f.topicId === "__new" || f.topicId === "__newsub") t.topics.push({ id: topicId, subjectId: s.id, moduleId, label: tidyName(f.qfTopicName), icon: icon(f.qfTopicIcon, "📘"), group: groupId, ts });
-        t.levels.push({ id: levelId, subjectId: s.id, moduleId, topicId, label: "Level " + nextLevelNo(t, s.id, moduleId, topicId), desc: tidyName(f.qfTitle),
+        label = "Level " + nextLevelNo(t, s.id, moduleId, topicId);
+        t.levels.push({ id: levelId, subjectId: s.id, moduleId, topicId, label, desc: tidyName(f.qfTitle),
           added: todayStr(), sessionSize: Math.min(qAdd.size, uniqueCount(qs)), style: qAdd.style, catLabels,
           spellFirst: qs.some(q => q.spelling) && qs.some(q => !q.spelling), count: qs.length, ts });
       });
+      const from = qAdd.from;
       qAdd = null;
-      renderQAdded(s.id, moduleId, topicId + "." + levelId);
+      if (from) backToOrganiser(s.id, moduleId, topicId, `Added ${label}: ${tidyName(f.qfTitle)} — ${plural(qs.length, "question")}.`);
+      else renderQAdded(s.id, moduleId, topicId + "." + levelId);
+    } catch (e) {
+      btn.disabled = tryBtn.disabled = false; btn.textContent = label0;
+      toast(saveError(e), "bad");
+    }
+  }
+  // ➕ Add more questions to a level added here: new pictures first, then all its questions (old + new), then
+  // its settings. Sections with a name the level already has join that weak area; new ones get their own.
+  async function publishQAppend() {
+    const f = qAdd.form, P = qAdd.parsed, ap = qAdd.append, inc = P.questions.filter(q => q.include);
+    if (!inc.length) return;
+    const btn = $("#qcAdd"), tryBtn = $("#qcTry"), label0 = btn.textContent;
+    btn.disabled = tryBtn.disabled = true;
+    try {
+      const refs = inc.map(q => q.picRef).filter((r, i, a) => r && a.indexOf(r) === i), picIds = {};
+      for (let i = 0; i < refs.length; i++) {
+        btn.textContent = `Saving pictures (${i + 1} of ${refs.length})…`;
+        const id = newId("p");
+        await CONTENT.putPic(id, qAdd.pics[refs[i]]);
+        picIds[refs[i]] = id;
+      }
+      btn.textContent = "Saving the questions…";
+      const existing = (CONTENT.questions(ap.levelId) || []).length ? CONTENT.questions(ap.levelId).slice() : ap.existing.slice();
+      const top = existing.reduce((m, q) => Math.max(m, Number((/_(\d+)$/.exec(q.id || "") || [0, 0])[1])), 0);
+      const x0 = CONTENT.tree().levels.filter(x => x.id === ap.levelId)[0];
+      const labels = Object.assign({}, (x0 && x0.catLabels) || {}), remap = {};
+      const qs = inc.map((q, i) => toAppQuestion(q, ap.levelId + "_" + (top + i + 1), false, picIds));
+      qs.forEach(q => {
+        if (!q.cat || remap[q.cat]) return;
+        const name = P.groups[Number(q.cat.slice(1)) - 1] || q.cat;
+        let key = Object.keys(labels).filter(k => labels[k] === name)[0];
+        if (!key) { let j = 1; while (labels["G" + j]) j++; key = "G" + j; labels[key] = name; }
+        remap[q.cat] = key;
+      });
+      qs.forEach(q => { if (q.cat) q.cat = remap[q.cat]; });
+      const all = existing.concat(qs);
+      await CONTENT.putQuestions(ap.levelId, all);
+      btn.textContent = "Updating the level…";
+      await CONTENT.change(t => t.levels.forEach(x => {
+        if (x.id !== ap.levelId) return;
+        x.count = all.length; x.sessionSize = Math.min(qAdd.size, uniqueCount(all)); x.style = qAdd.style; x.catLabels = labels;
+        x.spellFirst = all.some(q => q.spelling) && all.some(q => !q.spelling);
+      }));
+      const from = qAdd.from, msg = `Added ${plural(qs.length, "question")} to ${ap.label} — it now has ${all.length}.`;
+      qAdd = null;
+      if (from) backToOrganiser(f.subjectId, f.moduleId, f.topicId, msg);
+      else { toast(msg, "good"); window.scrollTo(0, 0); renderQLevel(f.subjectId, f.moduleId, ap.flatId); }
     } catch (e) {
       btn.disabled = tryBtn.disabled = false; btn.textContent = label0;
       toast(saveError(e), "bad");

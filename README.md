@@ -373,6 +373,14 @@ straight away.
     **🗑️ Bin** at the bottom of the subject's page; **↩ Put back** returns it
     where it was, with whatever was removed with it. Results already done
     always stay in History and the reports.
+  - **➕ Add questions** on any topic in the organiser (or ➕ beside a level added here):
+    a popup takes a Word file as a new level, or as more questions for a level — then the
+    check page, and back to the organiser. Titles typed as "Level 1: …" lose the "Level 1".
+  - **➕ Add more questions** (on the page of a level added here): upload another
+    Word file in the same template — any number of questions. They join the level
+    (ones already in it are left out), with the same check page; each test still
+    picks "Questions in each test" at random from all of them. Sections with a name
+    the level already has join that weak area.
   - Tap any level to see all its questions; **Remove** takes one out of the
     tests, **Put back** returns it. A level's page can also move it (**Topic**)
     or remove it; levels added here also have their title, questions per test
